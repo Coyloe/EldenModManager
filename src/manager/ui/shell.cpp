@@ -1,4 +1,5 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
+#include "lang.h"
 #include "shell.h"
 
 #include "app_state.h"
@@ -92,7 +93,7 @@ float draw_header()
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     }
 
-    const char* names[] = { "Modlarım", "Harici Modlar", "Kayıtlar", "Eşya Ver", "Co-op", "Günlük", "Ayarlar" };
+    const char* names[] = { tx("Modlarım", "My Mods"), tx("Harici Modlar", "External Mods"), tx("Kayıtlar", "Saves"), tx("Eşya Ver", "Give Items"), "Co-op", tx("Günlük", "Log"), tx("Ayarlar", "Settings") };
     ImFont* tf = ui::value_font();
     const float ts = tf->FontSize, sp = 1.6f * u, gap = 34 * u;
     std::string up[7];
@@ -221,12 +222,12 @@ void draw_footer(float height)
     ImGui::SetCursorScreenPos(ImVec2(x, top + (height - line) * 0.5f));
     ui::dot(g.running ? ui::Tone::Green : ui::Tone::Grey);
     ImGui::SameLine();
-    ui::text2(g.running ? "Oyun çalışıyor" : "Oyun kapalı");
+    ui::text2(g.running ? tx("Oyun çalışıyor", "Game running") : tx("Oyun kapalı", "Game closed"));
     ImGui::PopFont();
     if (g.game_dir) {
         const float state_w = 120 * u;
         x += state_w;
-        const char* change = "Klasörü değiştir";
+        const char* change = tx("Klasörü değiştir", "Change folder");
         const float cw = ImGui::CalcTextSize(change).x + ImGui::GetStyle().FramePadding.x * 2 + 8 * u;
         const float path_w = std::max(60 * u, right - x - cw - 16 * u);
         ImGui::PushFont(sf);
@@ -242,7 +243,7 @@ void draw_footer(float height)
         }
     } else {
         ImGui::SetCursorScreenPos(ImVec2(x + 120 * u, y0));
-        if (ui::button("Oyun klasörünü seç")) {
+        if (ui::button(tx("Oyun klasörünü seç", "Choose the game folder"))) {
             choose_game_dir();
         }
     }

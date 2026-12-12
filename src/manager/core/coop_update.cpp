@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "coop_update.h"
 #include "updates.h"
 
@@ -54,9 +55,9 @@ std::string http_get(const std::wstring& url, size_t limit, std::string& body, C
     u.lpszUrlPath = path;
     u.dwUrlPathLength = (DWORD)std::size(path);
     if (!WinHttpCrackUrl(url.c_str(), 0, 0, &u) || u.nScheme != INTERNET_SCHEME_HTTPS) {
-        return "Geçersiz indirme adresi.";
+        return tx("Geçersiz indirme adresi.", "Invalid download address.");
     }
-    std::string error = "GitHub'a ulaşılamadı. İnternet bağlantını kontrol et.";
+    std::string error = tx("GitHub'a ulaşılamadı. İnternet bağlantını kontrol et.", "Could not reach GitHub. Check your internet connection.");
     HINTERNET ses = WinHttpOpen(L"EldenModManager", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     HINTERNET con = ses ? WinHttpConnect(ses, host, u.nPort, 0) : nullptr;
     HINTERNET req = con ? WinHttpOpenRequest(con, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr;
@@ -67,9 +68,9 @@ std::string http_get(const std::wstring& url, size_t limit, std::string& body, C
         DWORD status = 0, len = sizeof(status);
         WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &len, nullptr);
         if (status == 403 || status == 429) {
-            error = "GitHub istek sınırına ulaşıldı. Biraz sonra tekrar dene.";
+            error = tx("GitHub istek sınırına ulaşıldı. Biraz sonra tekrar dene.", "GitHub request limit reached. Try again in a while.");
         } else if (status != 200) {
-            error = "GitHub beklenmeyen bir yanıt verdi (" + std::to_string(status) + ").";
+            error = tx("GitHub beklenmeyen bir yanıt verdi (", "GitHub gave an unexpected answer (") + std::to_string(status) + ").";
         } else {
             body.clear();
             std::string chunk;
@@ -87,7 +88,7 @@ std::string http_get(const std::wstring& url, size_t limit, std::string& body, C
                 if (progress) {
                     progress->bytes = body.size();
                     if (progress->cancel) {
-                        error = "İndirme durduruldu.";
+                        error = tx("İndirme durduruldu.", "Download stopped.");
                         break;
                     }
                 }
@@ -227,7 +228,7 @@ std::optional<CoopRelease> fetch_coop_release(std::string& error)
     }
     auto r = parse_coop_release(body);
     if (!r) {
-        error = "Sürüm bilgisi okunamadı.";
+        error = tx("Sürüm bilgisi okunamadı.", "Could not read the version information.");
     }
     return r;
 }
@@ -243,13 +244,13 @@ std::string download_coop_release(const CoopRelease& release, const fs::path& to
         std::ofstream f(to, std::ios::binary | std::ios::trunc);
         f.write(body.data(), (std::streamsize)body.size());
         if (!f.flush()) {
-            return "İndirilen dosya yazılamadı.";
+            return tx("İndirilen dosya yazılamadı.", "Could not write the downloaded file.");
         }
     }
     if (body.size() != release.size || sha256_file(to) != release.sha256) {
         std::error_code ec;
         fs::remove(to, ec);
-        return "İndirilen dosya GitHub'daki parmak iziyle uyuşmuyor; kurulmadı.";
+        return tx("İndirilen dosya GitHub'daki parmak iziyle uyuşmuyor; kurulmadı.", "The downloaded file does not match GitHub's fingerprint; it was not installed.");
     }
     return "";
 }
@@ -272,7 +273,7 @@ std::string install_coop_zip(const fs::path& game_dir, const fs::path& zip, cons
         return std::string(message);
     };
     if (!unpack(zip, temp) || !fs::exists(temp / L"ersc_launcher.exe", ec) || !fs::exists(temp / L"SeamlessCoop" / L"ersc.dll", ec)) {
-        return done("Zip açılamadı ya da içinde Seamless Co-op yok; hiçbir şey değişmedi.");
+        return done(tx("Zip açılamadı ya da içinde Seamless Co-op yok; hiçbir şey değişmedi.", "The zip could not be opened or has no Seamless Co-op in it; nothing changed."));
     }
     const CoopValues mine = read_coop_settings(game_dir);
     const bool had = coop_installed(game_dir);
@@ -280,7 +281,7 @@ std::string install_coop_zip(const fs::path& game_dir, const fs::path& zip, cons
     if (had) {
         fs::remove_all(backup_dir, ec); // one step back is kept
         if (!copy_coop(game_dir, backup_dir)) {
-            return done("Eski sürüm yedeklenemedi; hiçbir şey değişmedi.");
+            return done(tx("Eski sürüm yedeklenemedi; hiçbir şey değişmedi.", "Could not back up the old version; nothing changed."));
         }
     }
     stage(CoopProgress::Copy);
@@ -289,7 +290,7 @@ std::string install_coop_zip(const fs::path& game_dir, const fs::path& zip, cons
         if (had) {
             copy_coop(backup_dir, game_dir);
         }
-        return done("Güncelleme kurulamadı (oyun açık olabilir); eski sürüm geri kondu.");
+        return done(tx("Güncelleme kurulamadı (oyun açık olabilir); eski sürüm geri kondu.", "Could not install the update (the game may be running); the old version was put back."));
     }
     const auto size = fs::file_size(game_dir / L"SeamlessCoop" / L"ersc.dll", ec);
     std::ofstream(marker(game_dir), std::ios::trunc) << tag << '\n' << size << '\n';

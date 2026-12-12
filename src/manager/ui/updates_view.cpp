@@ -1,5 +1,6 @@
 // Mod updates: a mod can be linked to a GitHub repository; its newest release is compared with the version the user has.
 // Checks run on a worker thread: when the manager starts (a link not checked for 12 hours) and on demand.
+#include "lang.h"
 #include "app_state.h"
 #include "manager/core/updates.h"
 #include "theme.h"
@@ -44,7 +45,7 @@ void start_check(const std::string& key)
         return;
     }
     g_busy.insert(key);
-    g_status[key] = "Kontrol ediliyor…";
+    g_status[key] = tx("Kontrol ediliyor…", "Checking…");
     g_status_bad[key] = false;
     g_jobs.push_back(std::async(std::launch::async, [key, repo = it->second.repo] {
         Reply r { key, "", "" };
@@ -72,11 +73,11 @@ void apply_reply(const Reply& r)
     g_status_bad[r.key] = false;
     if (s.known.empty()) { // first check: the version the user has is not known, so today's newest counts
         s.known = r.tag;
-        g_status[r.key] = "Bağlandı. Şu anki sürüm " + r.tag + " kabul edildi; farklı bir sürüm kuruluysa aşağıdan düzelt.";
+        g_status[r.key] = tx("Bağlandı. Şu anki sürüm ", "Linked. Current version taken to be ") + r.tag + tx(" kabul edildi; farklı bir sürüm kuruluysa aşağıdan düzelt.", "; if a different one is installed, fix it below.");
     } else if (mgr::update_available(s)) {
-        g_status[r.key] = "Yeni sürüm var: " + r.tag;
+        g_status[r.key] = tx("Yeni sürüm var: ", "New version available: ") + r.tag;
     } else {
-        g_status[r.key] = "Güncel.";
+        g_status[r.key] = tx("Güncel.", "Up to date.");
     }
     save_links();
 }
@@ -122,7 +123,7 @@ void draw_update_section(const mgr::ModEntry& m)
     const float u = ImGui::GetFontSize() / 17.0f;
     ImGui::PushID("updates");
     ImGui::PushFont(ui::small_font());
-    ui::text2("Güncelleme");
+    ui::text2(tx("Güncelleme", "Updates"));
     ImGui::PopFont();
     const auto it = g_src.find(key);
     if (it == g_src.end()) {
@@ -133,9 +134,9 @@ void draw_update_section(const mgr::ModEntry& m)
             link[0] = 0;
         }
         ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##link", "GitHub bağlantısı (github.com/kullanıcı/mod)", link, sizeof(link));
+        ImGui::InputTextWithHint("##link", tx("GitHub bağlantısı (github.com/kullanıcı/mod)", "GitHub link (github.com/user/mod)"), link, sizeof(link));
         const std::string repo = mgr::parse_github_repo(link);
-        if (ui::button("Bağla ve kontrol et", !repo.empty())) {
+        if (ui::button(tx("Bağla ve kontrol et", "Link and check"), !repo.empty())) {
             g_src[key].repo = repo;
             save_links();
             start_check(key);
@@ -144,11 +145,11 @@ void draw_update_section(const mgr::ModEntry& m)
         if (link[0] && repo.empty()) {
             ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
-            ImGui::TextUnformatted("GitHub bağlantısı gibi görünmüyor");
+            ImGui::TextUnformatted(tx("GitHub bağlantısı gibi görünmüyor", "This does not look like a GitHub link"));
             ImGui::PopStyleColor();
         } else if (!link[0]) {
             ImGui::PushFont(ui::small_font());
-            ui::text2("Yeni sürüm çıkınca burada ve listede görünür. Yalnızca GitHub yayınları desteklenir.");
+            ui::text2(tx("Yeni sürüm çıkınca burada ve listede görünür. Yalnızca GitHub yayınları desteklenir.", "New versions show here and in the list. Only GitHub releases are supported."));
             ImGui::PopFont();
         }
         ImGui::Dummy(ImVec2(0, 2 * u));
@@ -159,7 +160,7 @@ void draw_update_section(const mgr::ModEntry& m)
     const bool busy = g_busy.count(key) > 0;
     ImGui::TextUnformatted(s.repo.c_str());
     ImGui::PushFont(ui::small_font());
-    ui::text2("Kurulu sürüm");
+    ui::text2(tx("Kurulu sürüm", "Installed version"));
     ImGui::PopFont();
     static std::string ver_key;
     static char ver[80] = "";
@@ -173,7 +174,7 @@ void draw_update_section(const mgr::ModEntry& m)
         save_links();
     }
     ImGui::SameLine();
-    ui::text2(s.latest.empty() ? "son sürüm: henüz bilinmiyor" : ("son sürüm: " + s.latest).c_str());
+    ui::text2(s.latest.empty() ? tx("son sürüm: henüz bilinmiyor", "latest version: not known yet") : (tx("son sürüm: ", "latest version: ") + s.latest).c_str());
     const bool update = mgr::update_available(s);
     if (const auto st = g_status.find(key); st != g_status.end() && !st->second.empty()) {
         const bool bad = g_status_bad[key];
@@ -182,28 +183,28 @@ void draw_update_section(const mgr::ModEntry& m)
         ImGui::PopStyleColor();
     } else if (update) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::accent));
-        ImGui::TextWrapped("Yeni sürüm var: %s", s.latest.c_str());
+        ImGui::TextWrapped(tx("Yeni sürüm var: %s", "New version available: %s"), s.latest.c_str());
         ImGui::PopStyleColor();
     }
-    if (ui::button("Şimdi kontrol et", !busy)) {
+    if (ui::button(tx("Şimdi kontrol et", "Check now"), !busy)) {
         start_check(key);
     }
     ImGui::SameLine();
-    if (ui::button(update ? "İndirme sayfasını aç" : "Sayfayı aç")) {
+    if (ui::button(update ? tx("İndirme sayfasını aç", "Open download page") : tx("Sayfayı aç", "Open page"))) {
         const std::wstring url = L"https://github.com/" + std::wstring(s.repo.begin(), s.repo.end()) + L"/releases/latest";
         ShellExecuteW(g.hwnd, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
     if (update) {
         ImGui::SameLine();
-        if (ui::button("Güncelledim")) {
+        if (ui::button(tx("Güncelledim", "I updated it"))) {
             s.known = s.latest;
             snprintf(ver, sizeof(ver), "%s", s.known.c_str());
-            g_status[key] = "Güncel.";
+            g_status[key] = tx("Güncel.", "Up to date.");
             save_links();
         }
     }
     ImGui::SameLine();
-    if (ui::button("Bağlantıyı kaldır")) {
+    if (ui::button(tx("Bağlantıyı kaldır", "Remove link"))) {
         g_src.erase(key);
         g_status.erase(key);
         ver_key.clear();
@@ -211,4 +212,10 @@ void draw_update_section(const mgr::ModEntry& m)
     }
     ImGui::Dummy(ImVec2(0, 2 * u));
     ImGui::PopID();
+}
+
+void updates_forget_status()
+{
+    g_status.clear();
+    g_status_bad.clear();
 }

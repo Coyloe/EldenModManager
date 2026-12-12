@@ -76,6 +76,10 @@ extern AppState g;
 // app.cpp
 void choose_game_dir();
 // A detail panel with nothing picked: the app mark, a title, one sentence and what the panel offers, centred.
+void set_language(bool english); // saves the choice and rebuilds every text kept from the old language
+void coop_update_forget_status();
+void self_update_forget_status();
+void updates_forget_status();
 std::string upper_tr(const std::string& s); // for Turkish headings in the display serif
 void draw_empty_state(float height, const char* title, const std::string& sentence, const std::vector<std::string>& rows);
 void save_settings(); // manager.ini

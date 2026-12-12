@@ -1,5 +1,6 @@
 // "Harici Modlar": mods in the game folder that this manager did not install (core: external.cpp).
 // Toggle renames to/from .disabled, Kaldır sends the files to the Recycle Bin; ModEngine2 rows are read-only.
+#include "lang.h"
 #include "app_state.h"
 #include "theme.h"
 
@@ -31,8 +32,8 @@ int g_list_frame = -10;
 const char* kind_name(ExternalKind k)
 {
     switch (k) {
-    case ExternalKind::Tool: return "Araç";
-    case ExternalKind::Library: return "Kütüphane";
+    case ExternalKind::Tool: return tx("Araç", "Tool");
+    case ExternalKind::Library: return tx("Kütüphane", "Library");
     case ExternalKind::UnknownDll: return "DLL";
     case ExternalKind::Executable: return "Program";
     case ExternalKind::ModEngine2: return "ModEngine2";
@@ -72,7 +73,7 @@ const ExternalMod* selected_ext()
 
 void after_change(bool ok, const char* what)
 {
-    g.message = ok ? "" : std::string(what) + " yapılamadı (dosya kilitli, yazma izni yok ya da korunan bir dosya).";
+    g.message = ok ? "" : std::string(what) + tx(" yapılamadı (dosya kilitli, yazma izni yok ya da korunan bir dosya).", " failed (file locked, no write permission or a protected file).");
     rescan_external();
 }
 
@@ -83,7 +84,7 @@ std::string subtitle(const ExternalMod& m)
         s += "  ·  " + m.version;
     }
     if (m.files.size() > 1) {
-        s += "  ·  " + std::to_string(m.files.size()) + " dosya";
+        s += "  ·  " + std::to_string(m.files.size()) + tx_n(m.files.size(), " dosya", " file", " files");
     }
     return s;
 }
@@ -91,7 +92,7 @@ std::string subtitle(const ExternalMod& m)
 void state_pill(const ExternalMod& m, bool centered = false)
 {
     if (m.redundant) { // the row's switch already shows on / off
-        ui::pill("Gereksiz", ui::Tone::Orange, centered);
+        ui::pill(tx("Gereksiz", "Unneeded"), ui::Tone::Orange, centered);
         return;
     }
     if (m.kind == ExternalKind::Executable) { // a program has no on/off state
@@ -99,7 +100,7 @@ void state_pill(const ExternalMod& m, bool centered = false)
         ui::text2_centered("—");
         return;
     }
-    ui::pill(m.enabled ? "Açık" : "Kapalı", m.enabled ? ui::Tone::Green : ui::Tone::Grey, centered);
+    ui::pill(m.enabled ? tx("Açık", "On") : tx("Kapalı", "Off"), m.enabled ? ui::Tone::Green : ui::Tone::Grey, centered);
 }
 
 void draw_detail_body(const ExternalMod& m)
@@ -108,29 +109,29 @@ void draw_detail_body(const ExternalMod& m)
     ui::pill(kind_name(m.kind), ui::Tone::Info);
     if (m.kind != ExternalKind::Executable) {
         ImGui::SameLine();
-        ui::pill(m.enabled ? "Açık" : "Kapalı", m.enabled ? ui::Tone::Green : ui::Tone::Grey);
+        ui::pill(m.enabled ? tx("Açık", "On") : tx("Kapalı", "Off"), m.enabled ? ui::Tone::Green : ui::Tone::Grey);
     }
     if (m.redundant) {
         ImGui::SameLine();
-        ui::pill("Gereksiz", ui::Tone::Orange);
+        ui::pill(tx("Gereksiz", "Unneeded"), ui::Tone::Orange);
     }
     ImGui::Separator();
     if (m.redundant) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
-        ui::field("Gereksiz", "Bu araç yalnızca EAC'yi kapatır. Elden Mod Manager bunu zaten kendisi yapıyor: üstteki Anti-cheat "
-                              "anahtarını kullan. Bu aracı kapatabilir ya da Kaldır ile silebilirsin.");
+        ui::field(tx("Gereksiz", "Unneeded"), tx("Bu araç yalnızca EAC'yi kapatır. Elden Mod Manager bunu zaten kendisi yapıyor: üstteki Anti-cheat "
+                              "anahtarını kullan. Bu aracı kapatabilir ya da Kaldır ile silebilirsin.", "This tool only turns EAC off. Elden Mod Manager already does that: use the Anti-cheat switch at the top. You can turn this tool off, or delete it with Remove."));
         ImGui::PopStyleColor();
     }
 
     if (!m.version.empty()) {
-        ui::field("Sürüm", m.version);
+        ui::field(tx("Sürüm", "Version"), m.version);
     }
     if (!m.detail.empty() && m.detail != m.name) {
-        ui::field(m.kind == ExternalKind::ModEngine2 ? "Yol (config)" : "Bilgi", m.detail);
+        ui::field(m.kind == ExternalKind::ModEngine2 ? tx("Yol (config)", "Path (config)") : tx("Bilgi", "Info"), m.detail);
     }
     for (const auto& w : m.warnings) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
-        ui::field("Dikkat", w);
+        ui::field(tx("Dikkat", "Warning"), w);
         ImGui::PopStyleColor();
     }
     if (m.files.empty()) {
@@ -139,7 +140,7 @@ void draw_detail_body(const ExternalMod& m)
     // Same look as the mod list's "Dosyalar (n)": a small grey heading that opens to the files.
     ImGui::PushFont(ui::small_font());
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::text2));
-    const bool open = ImGui::TreeNodeEx("files", ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_NoTreePushOnOpen, "Dosyalar (%zu)", m.files.size());
+    const bool open = ImGui::TreeNodeEx("files", ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_NoTreePushOnOpen, tx("Dosyalar (%zu)", "Files (%zu)"), m.files.size());
     const ImGuiID section_id = ImGui::GetItemID();
     ImGui::PopStyleColor();
     ImGui::PopFont();
@@ -152,7 +153,7 @@ void draw_detail_body(const ExternalMod& m)
             reveal_path(f);
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Klasörde göster");
+            ImGui::SetTooltip(tx("Klasörde göster", "Show in folder"));
         }
     }
     ImGui::PopID();
@@ -163,21 +164,21 @@ void draw_remove_modal(const ExternalMod& m)
 {
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
-    if (ImGui::BeginPopupModal("Harici modu kaldır", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
-        ui::title("\"" + m.name + "\" kaldırılsın mı?", ImGui::GetFontSize() * 30);
-        ui::text2((std::to_string(m.files.size()) + " dosya Geri Dönüşüm Kutusu'na taşınır. Oradan geri alınabilir.").c_str());
+    if (ImGui::BeginPopupModal(tx("Harici modu kaldır", "Remove external mod"), nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        ui::title(tx("\"", "Remove \"") + std::string(m.name) + tx("\" kaldırılsın mı?", "\"?"), ImGui::GetFontSize() * 30);
+        ui::text2((std::to_string(m.files.size()) + tx_n(m.files.size(), " dosya Geri Dönüşüm Kutusu'na taşınır. Oradan geri alınabilir.", " file will move to the Recycle Bin. You can restore it from there.", " files will move to the Recycle Bin. You can restore them from there.")).c_str());
         ImGui::Dummy(ImVec2(0, 4));
-        if (ui::danger_button("Kaldır")) {
+        if (ui::danger_button(tx("Kaldır", "Remove"))) {
             const std::string name = m.name;
-            after_change(mgr::remove_external(*g.game_dir, m, true), "Kaldırma");
+            after_change(mgr::remove_external(*g.game_dir, m, true), tx("Kaldırma", "Removal"));
             if (g.message.empty()) {
-                g.message = name + " kaldırıldı.";
+                g.message = name + tx(" kaldırıldı.", " removed.");
                 g.ext_selected.clear();
             }
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ui::button("Vazgeç")) {
+        if (ui::button(tx("Vazgeç", "Cancel"))) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -201,7 +202,7 @@ void draw_detail(float height)
         prev_kind = -1;
     }
     if (!sel) {
-        draw_empty_state(height, "Harici Modlar", "Ayrıntı için soldaki listeden bir mod seç.", {});
+        draw_empty_state(height, tx("Harici Modlar", "External Mods"), tx("Ayrıntı için soldaki listeden bir mod seç.", "Pick a mod from the list on the left for details."), {});
         ui::end_card();
         return;
     }
@@ -218,30 +219,30 @@ void draw_detail(float height)
     ImGui::PushFont(ui::small_font());
     if (g.running) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
-        ImGui::TextUnformatted("Oyun açıkken değişiklik yapılamaz.");
+        ImGui::TextUnformatted(tx("Oyun açıkken değişiklik yapılamaz.", "Changes are not possible while the game is running."));
         ImGui::PopStyleColor();
     } else if (sel->kind == ExternalKind::ModEngine2) {
-        ui::text2("ModEngine2 / mod yöneticisi yönetir; buradan değiştirilmez.");
+        ui::text2(tx("ModEngine2 / mod yöneticisi yönetir; buradan değiştirilmez.", "Managed by ModEngine2 / a mod manager; it cannot be changed here."));
     } else if (sel->kind == ExternalKind::Executable) {
-        ui::text2("Program: açılıp kapatılmaz, yalnızca kaldırılabilir.");
+        ui::text2(tx("Program: açılıp kapatılmaz, yalnızca kaldırılabilir.", "Program: cannot be switched on or off, only removed."));
     } else {
-        ui::text2("Kapatınca dosyalar .disabled uzantısı alır.");
+        ui::text2(tx("Kapatınca dosyalar .disabled uzantısı alır.", "Turning it off renames its files to .disabled."));
     }
     ImGui::PopFont();
     bool flip = false; // applied last: the rescan replaces g.external, and sel with it
     if (can_toggle(*sel)) {
-        flip = ui::button(sel->enabled ? "Kapat" : "Aç", can);
+        flip = ui::button(sel->enabled ? tx("Kapat", "Turn off") : tx("Aç", "Turn on"), can);
         ImGui::SameLine();
     }
-    if (can_remove(*sel) && ui::danger_button("Kaldır", can)) {
-        ImGui::OpenPopup("Harici modu kaldır");
+    if (can_remove(*sel) && ui::danger_button(tx("Kaldır", "Remove"), can)) {
+        ImGui::OpenPopup(tx("Harici modu kaldır", "Remove external mod"));
     }
     draw_remove_modal(*sel);
     ui::end_card();
     if (flip) {
         const std::string name = sel->name;
         const int kind = (int)sel->kind;
-        after_change(mgr::set_external_enabled(*g.game_dir, *sel, !sel->enabled), "Aç/Kapat");
+        after_change(mgr::set_external_enabled(*g.game_dir, *sel, !sel->enabled), tx("Aç/Kapat", "On/Off"));
         if (g.message.empty()) {
             g_flash_name = name;
             g_flash_kind = kind;
@@ -264,7 +265,7 @@ void draw_libs_switch()
         libs += m.kind == ExternalKind::Library;
     }
     const float label_y = ImGui::GetCursorPosY();
-    ImGui::TextUnformatted("Kütüphaneleri göster");
+    ImGui::TextUnformatted(tx("Kütüphaneleri göster", "Show libraries"));
     ImGui::SameLine();
     ImGui::SetCursorPosY(label_y);
     ui::text2(("(" + std::to_string(libs) + ")").c_str());
@@ -281,8 +282,8 @@ void draw_list(float width, float height)
     }
     if (shown == 0) {
         ImGui::SetCursorPosY(height * 0.38f);
-        ImGui::TextUnformatted("Harici mod yok");
-        ui::text2("Oyun klasöründe bu yöneticinin kurmadığı bir mod bulunamadı.");
+        ImGui::TextUnformatted(tx("Harici mod yok", "No external mods"));
+        ui::text2(tx("Oyun klasöründe bu yöneticinin kurmadığı bir mod bulunamadı.", "No mods were found in the game folder that this manager did not install."));
         ui::end_card();
         return;
     }
@@ -294,9 +295,9 @@ void draw_list(float width, float height)
     const float toggle_w = ImGui::GetFrameHeight() * 0.82f * 1.65f;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, toggle_w);
-    ImGui::TableSetupColumn("Mod", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Durum", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Kapalı    ").x * 1.2f);
-    ImGui::TableSetupColumn("Not", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Dikkat    ").x * 1.3f);
+    ImGui::TableSetupColumn(tx("Mod", "Mod"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tx("Durum", "Status"), ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(tx("Kapalı    ", "Status    ")).x * 1.2f);
+    ImGui::TableSetupColumn(tx("Not", "Note"), ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(tx("Dikkat    ", "Warning    ")).x * 1.3f);
     ImGui::PushFont(ui::small_font());
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::text2));
     ui::table_headers(0b1100);
@@ -366,7 +367,7 @@ void draw_list(float width, float height)
         ImGui::TableSetColumnIndex(3);
         center(ImGui::GetFrameHeight());
         if (!m.warnings.empty()) {
-            ui::pill("Dikkat", ui::Tone::Orange, true);
+            ui::pill(tx("Dikkat", "Warning"), ui::Tone::Orange, true);
         } else {
             ImGui::AlignTextToFramePadding();
             ui::text2_centered("—");
@@ -377,12 +378,12 @@ void draw_list(float width, float height)
     if (matches == 0) {
         ImGui::TableNextRow(ImGuiTableRowFlags_None, row_h);
         ImGui::TableSetColumnIndex(1);
-        ui::text2("Eşleşen mod yok");
+        ui::text2(tx("Eşleşen mod yok", "No matching mod"));
     }
     ImGui::EndTable();
     ui::end_card();
     if (flip) {
-        after_change(mgr::set_external_enabled(*g.game_dir, *flip, !flip->enabled), "Aç/Kapat");
+        after_change(mgr::set_external_enabled(*g.game_dir, *flip, !flip->enabled), tx("Aç/Kapat", "On/Off"));
         if (g.message.empty()) {
             g_flash_name = flip->name;
             g_flash_kind = (int)flip->kind;

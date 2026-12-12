@@ -1,6 +1,7 @@
 // "Çökmeyi bul": finds the mod that crashes the game by halving. Half of the suspects are switched off, the user plays,
 // answers whether it crashed, and the suspects shrink to the half that holds the culprit. The state is kept in
 // %APPDATA%\EldenModManager\crash_hunt.txt, so closing the manager mid-hunt never leaves mods switched off for good.
+#include "lang.h"
 #include "app_state.h"
 #include "theme.h"
 
@@ -77,7 +78,7 @@ void set_mod(const std::string& key, bool want)
             continue;
         }
         if (m.enabled != want && !mgr::set_enabled(*g.game_dir, m, want)) {
-            g.message = name_of(key) + " değiştirilemedi (dosya kilitli olabilir).";
+            g.message = name_of(key) + tx(" değiştirilemedi (dosya kilitli olabilir).", " could not be changed (a file may be locked).");
         }
         rescan_mods();
         return;
@@ -196,15 +197,15 @@ void crash_hunt_resume()
 void crash_hunt_start()
 {
     if (!g.game_dir || g.running) {
-        g.message = "Önce oyunu kapat.";
+        g.message = tx("Önce oyunu kapat.", "Close the game first.");
         return;
     }
     if (g.loader != mgr::LoaderState::Installed) {
-        g.message = "Loader kurulu değil: modlar yüklenmediği için çökme aranamaz.";
+        g.message = tx("Loader kurulu değil: modlar yüklenmediği için çökme aranamaz.", "The loader is not installed: mods do not load, so there is no crash to search for.");
         return;
     }
     if (g.eac.state == mgr::EacState::On) {
-        g.message = "Easy Anti-Cheat açık: modlar yüklenmez. Önce EAC'yi kapat.";
+        g.message = tx("Easy Anti-Cheat açık: modlar yüklenmez. Önce EAC'yi kapat.", "Easy Anti-Cheat is on: mods do not load. Turn EAC off first.");
         return;
     }
     Hunt n;
@@ -214,7 +215,7 @@ void crash_hunt_start()
         }
     }
     if (n.original.size() < 2) {
-        g.message = "Çökmeyi aramak için en az 2 mod açık olmalı.";
+        g.message = tx("Çökmeyi aramak için en az 2 mod açık olmalı.", "At least 2 mods must be on to search for a crash.");
         return;
     }
     n.suspects = n.original;
@@ -247,18 +248,18 @@ void draw_crash_hunt()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28 * u, 24 * u));
     if (ImGui::BeginPopupModal("crash_hunt", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImGui::PushFont(ui::title_font());
-        ImGui::TextUnformatted(h.stage == Found ? "Çökmenin sebebi bulundu" : "Çökmeyi bul");
+        ImGui::TextUnformatted(h.stage == Found ? tx("Çökmenin sebebi bulundu", "Cause of the crash found") : tx("Çökmeyi bul", "Find crash"));
         ImGui::PopFont();
         ImGui::Dummy(ImVec2(0, 4 * u));
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 504 * u);
         const bool busy = g.running;
         if (h.stage == Ready) {
-            wrapped2("Şüpheli modların yarısı kapatıldı. Oyunu başlat, çökmeye yol açan şeyi yapmaya çalış (ya da birkaç dakika oyna), sonra oyunu kapat.");
+            wrapped2(tx("Şüpheli modların yarısı kapatıldı. Oyunu başlat, çökmeye yol açan şeyi yapmaya çalış (ya da birkaç dakika oyna), sonra oyunu kapat.", "Half of the suspect mods were turned off. Start the game, try to do what caused the crash (or play for a few minutes), then close the game."));
             ImGui::Dummy(ImVec2(0, 6 * u));
-            name_list("AÇIK", h.testing, true, ui::col::green);
-            name_list("KAPALI", h.testing, false, ui::col::red);
-            wrapped2("Tur " + std::to_string(h.round) + "  ·  kalan şüpheli " + std::to_string(h.suspects.size())
-                + " mod  ·  en fazla " + std::to_string(tries_left()) + " deneme");
+            name_list(tx("AÇIK", "ON"), h.testing, true, ui::col::green);
+            name_list(tx("KAPALI", "OFF"), h.testing, false, ui::col::red);
+            wrapped2(tx("Tur ", "Round ") + std::to_string(h.round) + tx("  ·  kalan şüpheli ", "  ·  suspects left: ") + std::to_string(h.suspects.size())
+                + tx(" mod  ·  en fazla ", "  ·  tries at most: ") + std::to_string(tries_left()) + tx(" deneme", ""));
             ImGui::Dummy(ImVec2(0, 10 * u));
             if (ui::primary_button(launch_label(), !busy && !launch_waiting())) {
                 launch_clicked();
@@ -268,14 +269,14 @@ void draw_crash_hunt()
                 save_state();
             }
             ImGui::SameLine();
-            if (ui::button("Vazgeç, eski haline getir", !busy)) {
+            if (ui::button(tx("Vazgeç, eski haline getir", "Cancel and restore"), !busy)) {
                 finish("");
             }
         } else if (h.stage == Playing) {
-            wrapped2(g.running ? "Oyun çalışıyor. Çökmeyi dene; oyun kapanınca sonucu soracağım."
-                               : "Oyunun açılması bekleniyor…");
+            wrapped2(g.running ? tx("Oyun çalışıyor. Çökmeyi dene; oyun kapanınca sonucu soracağım.", "The game is running. Try to make it crash; I will ask for the result when it closes.")
+                               : tx("Oyunun açılması bekleniyor…", "Waiting for the game to open…"));
             ImGui::Dummy(ImVec2(0, 10 * u));
-            if (!g.running && ui::button("Oyun açılmadı, geri dön")) {
+            if (!g.running && ui::button(tx("Oyun açılmadı, geri dön", "The game did not open, go back"))) {
                 h.stage = Ready;
                 save_state();
             }
@@ -283,25 +284,25 @@ void draw_crash_hunt()
             const bool fresh = g.log.present && g.log.started != h.log_before;
             const bool crashed = fresh && g.log.crash;
             if (crashed) {
-                wrapped2("Günlükte bu turdan bir çökme kaydı var.");
+                wrapped2(tx("Günlükte bu turdan bir çökme kaydı var.", "The log has a crash record from this round."));
             } else if (fresh) {
-                wrapped2("Günlükte bu tur için çökme kaydı yok.");
+                wrapped2(tx("Günlükte bu tur için çökme kaydı yok.", "The log has no crash record for this round."));
             } else {
-                wrapped2("Bu tur için günlükte yeni bir oturum görünmüyor; oyun hiç açılmamış olabilir.");
+                wrapped2(tx("Bu tur için günlükte yeni bir oturum görünmüyor; oyun hiç açılmamış olabilir.", "There is no new session in the log for this round; the game may never have opened."));
             }
             ImGui::Dummy(ImVec2(0, 4 * u));
-            ImGui::TextUnformatted("Bu turda oyun çöktü mü?");
+            ImGui::TextUnformatted(tx("Bu turda oyun çöktü mü?", "Did the game crash this round?"));
             ImGui::Dummy(ImVec2(0, 8 * u));
             bool crash_answer = false, ok_answer = false;
-            if (crashed ? ui::primary_button("Evet, çöktü") : ui::button("Evet, çöktü")) {
+            if (crashed ? ui::primary_button(tx("Evet, çöktü", "Yes, it crashed")) : ui::button(tx("Evet, çöktü", "Yes, it crashed"))) {
                 crash_answer = true;
             }
             ImGui::SameLine();
-            if ((fresh && !crashed) ? ui::primary_button("Hayır, çökmedi") : ui::button("Hayır, çökmedi")) {
+            if ((fresh && !crashed) ? ui::primary_button(tx("Hayır, çökmedi", "No, it did not")) : ui::button(tx("Hayır, çökmedi", "No, it did not"))) {
                 ok_answer = true;
             }
             ImGui::SameLine();
-            if (ui::button("Bu turu tekrarla")) {
+            if (ui::button(tx("Bu turu tekrarla", "Repeat this round"))) {
                 h.stage = Ready;
                 save_state();
             }
@@ -333,18 +334,18 @@ void draw_crash_hunt()
             ImGui::PopStyleColor();
             ImGui::PopFont();
             ImGui::Dummy(ImVec2(0, 4 * u));
-            wrapped2("Çökme büyük olasılıkla bu moddan. Emin olmak için yalnızca bu modu açıp dene. Oyun hiçbir turda "
-                     "çökmediyse sorun birden fazla modun birlikte çalışmasından da olabilir.");
+            wrapped2(tx("Çökme büyük olasılıkla bu moddan. Emin olmak için yalnızca bu modu açıp dene. Oyun hiçbir turda "
+                     "çökmediyse sorun birden fazla modun birlikte çalışmasından da olabilir.", "The crash most likely comes from this mod. To be sure, turn on only this mod and test. If the game never crashed in any round, the problem may also be several mods running together."));
             ImGui::Dummy(ImVec2(0, 10 * u));
-            if (ui::primary_button("Bu modu kapalı bırak", !busy)) {
+            if (ui::primary_button(tx("Bu modu kapalı bırak", "Keep this mod off"), !busy)) {
                 finish(h.suspects.empty() ? "" : h.suspects.front());
-                g.message = who + " kapatıldı, diğer modlar eski haline döndü.";
+                g.message = who + tx(" kapatıldı, diğer modlar eski haline döndü.", " was turned off, the other mods are back as they were.");
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if (ui::button("Hepsini eski haline getir", !busy)) {
+            if (ui::button(tx("Hepsini eski haline getir", "Restore everything"), !busy)) {
                 finish("");
-                g.message = "Modlar eski haline döndü.";
+                g.message = tx("Modlar eski haline döndü.", "Mods are back as they were.");
                 ImGui::CloseCurrentPopup();
             }
         }

@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "contract.h"
 #include "manager/core/manager_core.h"
 
@@ -63,14 +64,14 @@ SessionLog parse_session_log(std::string_view text)
 
 std::string crash_code_text(const std::string& code)
 {
-    static const std::pair<uint32_t, const char*> known[] = {
-        { 0xC0000005, "bellek erişim hatası" },
-        { 0xC00000FD, "yığın taşması (sonsuz döngü ya da çok derin çağrı)" },
-        { 0xC0000094, "sıfıra bölme" },
-        { 0xC000001D, "geçersiz işlemci komutu" },
-        { 0xC0000409, "güvenlik denetimi: bellek taşması" },
-        { 0xC0000374, "bellek yığını bozuldu" },
-        { 0x80000003, "kesme noktası" },
+    const std::pair<uint32_t, const char*> known[] = {
+        { 0xC0000005, tx("bellek erişim hatası", "memory access error") },
+        { 0xC00000FD, tx("yığın taşması (sonsuz döngü ya da çok derin çağrı)", "stack overflow (endless loop or very deep calls)") },
+        { 0xC0000094, tx("sıfıra bölme", "division by zero") },
+        { 0xC000001D, tx("geçersiz işlemci komutu", "illegal processor instruction") },
+        { 0xC0000409, tx("güvenlik denetimi: bellek taşması", "security check: buffer overrun") },
+        { 0xC0000374, tx("bellek yığını bozuldu", "heap corruption") },
+        { 0x80000003, tx("kesme noktası", "breakpoint") },
     };
     const uint32_t v = (uint32_t)strtoul(code.c_str(), nullptr, 16);
     for (const auto& [k, text] : known) {

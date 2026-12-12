@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "manager/core/manager_core.h"
 
 #include <algorithm>
@@ -31,14 +32,14 @@ static std::string trimmed(const std::string& s)
 static std::string folder_name_error(const Library& lib, const std::string& name, const std::string& skip)
 {
     if (name.empty()) {
-        return "Klasör adı boş olamaz.";
+        return tx("Klasör adı boş olamaz.", "The folder name cannot be empty.");
     }
     if (std::any_of(name.begin(), name.end(), [](char c) { return (unsigned char)c < 32; })) {
-        return "Klasör adında geçersiz karakter var.";
+        return tx("Klasör adında geçersiz karakter var.", "The folder name has an invalid character.");
     }
     for (const auto& f : lib.folders) {
         if (f != skip && lower(f) == lower(name)) {
-            return "Bu adda bir klasör zaten var.";
+            return tx("Bu adda bir klasör zaten var.", "A folder with this name already exists.");
         }
     }
     return {};
@@ -182,7 +183,7 @@ std::string rename_folder(Library& lib, const std::string& from, const std::stri
 {
     auto it = std::find(lib.folders.begin(), lib.folders.end(), from);
     if (it == lib.folders.end()) {
-        return "Klasör bulunamadı.";
+        return tx("Klasör bulunamadı.", "Folder not found.");
     }
     const std::string n = trimmed(to), old = *it; // from may point into lib.folders
     std::string error = folder_name_error(lib, n, old);

@@ -1,4 +1,5 @@
 // Install mods (picker, drag-and-drop), loader install, game launch, mods\ folder, log tab, drop overlay, modals.
+#include "lang.h"
 #include "manager/core/coop.h"
 #include "app_state.h"
 #include "host.h"
@@ -27,7 +28,7 @@ void install_loader()
         std::error_code ec;
         fs::copy_file(dll, fs::path(dll) += L".bak", fs::copy_options::overwrite_existing, ec);
     }
-    g.message = mgr::install_loader(*g.game_dir, g.exe_dir / L"dinput8.dll") ? "Loader kuruldu." : "Loader kurulamadı (dosya kilitli veya yazma izni yok).";
+    g.message = mgr::install_loader(*g.game_dir, g.exe_dir / L"dinput8.dll") ? tx("Loader kuruldu.", "Loader installed.") : tx("Loader kurulamadı (dosya kilitli veya yazma izni yok).", "Could not install the loader (file locked or no write permission).");
     g.loader = mgr::loader_state(*g.game_dir, g.bundled_version);
 }
 
@@ -139,11 +140,11 @@ void poll_install()
         } else if (d.state == 3) {
             g.pending.push_back(p); // asked in a modal
         } else if (d.state == 1 && p.game_folder) { // programs and proxy DLLs live beside eldenring.exe: that tab lists them
-            g_report += p.name + " oyun klasörüne kuruldu (Harici Modlar sekmesinde). ";
+            g_report += p.name + tx(" oyun klasörüne kuruldu (Harici Modlar sekmesinde). ", " was installed into the game folder (see the External Mods tab). ");
             g.tab = TabOther;
             rescan_other = true;
         } else {
-            g_report += d.state == 1 ? p.name + " kuruldu. " : p.name + " kurulamadı (dosya kilitli veya yazma izni yok). ";
+            g_report += d.state == 1 ? p.name + tx(" kuruldu. ", " installed. ") : p.name + tx(" kurulamadı (dosya kilitli veya yazma izni yok). ", " could not be installed (file locked or no write permission). ");
         }
     }
     g_job.reset();
@@ -173,7 +174,7 @@ std::vector<fs::path> pick_paths(bool folders, const wchar_t* title, bool images
     dlg->SetTitle(title);
     if (!folders) {
         const COMDLG_FILTERSPEC mods[] = { { L"Mod (.dll, .exe, .zip, .7z, .rar)", L"*.dll;*.exe;*.zip;*.7z;*.rar" } };
-        const COMDLG_FILTERSPEC pictures[] = { { L"Resim (.png, .jpg, .bmp)", L"*.png;*.jpg;*.jpeg;*.bmp" } };
+        const COMDLG_FILTERSPEC pictures[] = { { tx(L"Resim (.png, .jpg, .bmp)", L"Image (.png, .jpg, .bmp)"), L"*.png;*.jpg;*.jpeg;*.bmp" } };
         dlg->SetFileTypes(1, images ? pictures : mods);
     }
     IShellItemArray* items = nullptr;
@@ -203,11 +204,11 @@ void install_paths(const std::vector<fs::path>& paths)
         return;
     }
     if (!g.game_dir) {
-        g.message = "Önce oyun klasörünü seç.";
+        g.message = tx("Önce oyun klasörünü seç.", "Choose the game folder first.");
         return;
     }
     if (g.running) {
-        g.message = "Oyun açıkken mod kurulamaz.";
+        g.message = tx("Oyun açıkken mod kurulamaz.", "Mods cannot be installed while the game is running.");
         return;
     }
     g.tab = TabMods; // a game-folder install switches to "Harici Modlar" when it finishes
@@ -261,7 +262,7 @@ void draw_install_progress()
     const float pad = 20 * u;
     ImFont* tf = ui::title_font();
     dl->AddText(tf, tf->FontSize * 0.8f, ImVec2(p0.x + pad, p0.y + 12 * u), ui::with_alpha(celebrating ? ui::col::accent_hot : ui::col::text, a),
-        celebrating ? "Kuruldu" : "Kuruluyor…");
+        celebrating ? tx("Kuruldu", "Installed") : tx("Kuruluyor…", "Installing…"));
     if (celebrating) { // a ring spreads from a check mark that draws itself in
         const ImVec2 c(p1.x - pad - 10 * u, p0.y + 28 * u);
         const float t = std::clamp(done_age / 0.55f, 0.0f, 1.0f), out = 1.0f - std::pow(1.0f - t, 3.0f);
@@ -286,7 +287,7 @@ void draw_install_progress()
         name += "…";
     }
     dl->AddText(ImVec2(p0.x + pad, p0.y + 44 * u), ui::with_alpha(ui::col::text2, a),
-        celebrating ? (g_install_count.find('/') == std::string::npos ? std::string("Hazır") : g_install_count.substr(g_install_count.find('/') + 2) + " mod hazır").c_str() : name.c_str());
+        celebrating ? (g_install_count.find('/') == std::string::npos ? std::string(tx("Hazır", "Ready")) : g_install_count.substr(g_install_count.find('/') + 2) + tx_n((size_t)atoi(g_install_count.substr(g_install_count.find('/') + 2).c_str()), " mod hazır", " mod ready", " mods ready")).c_str() : name.c_str());
     // Bar: a gold fill with a slow light travelling across it, so it never looks stuck.
     const float bh = 6 * u, by = p1.y - pad + 2 * u - bh;
     const ImVec2 b0(p0.x + pad, by), b1(p1.x - pad, by + bh);
@@ -314,7 +315,7 @@ void open_mods_folder()
 
 void draw_add_button()
 {
-    if (ui::button("Mod ekle", !g.running)) {
+    if (ui::button(tx("Mod ekle", "Add mod"), !g.running)) {
         ImGui::OpenPopup("add_menu");
     }
     const float u = ImGui::GetFontSize() / 17.0f;
@@ -325,22 +326,22 @@ void draw_add_button()
     if (ui::begin_popup("add_menu")) {
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14 * u, (40 * u - ImGui::GetFontSize()) * 0.5f));
         ui::set_next_button_width(w);
-        const bool file = ui::button("Dosya seç…");
+        const bool file = ui::button(tx("Dosya seç…", "Choose file…"));
         ui::set_next_button_width(w);
-        const bool folder = ui::button("Klasör seç…");
+        const bool folder = ui::button(tx("Klasör seç…", "Choose folder…"));
         ImGui::PopStyleVar();
         ImGui::PushFont(ui::small_font());
         ui::text2(".dll, .exe, .zip, .7z, .rar");
-        ui::text2("Ya da pencereye sürükleyip bırak.");
+        ui::text2(tx("Ya da pencereye sürükleyip bırak.", "Or drag and drop it onto the window."));
         ImGui::PopFont();
         if (file || folder) {
             ImGui::CloseCurrentPopup();
         }
         ui::end_popup();
         if (file) {
-            install_paths(pick_paths(false, L"Kurulacak modu seç"));
+            install_paths(pick_paths(false, tx(L"Kurulacak modu seç", L"Choose the mod to install")));
         } else if (folder) {
-            install_paths(pick_paths(true, L"Kurulacak mod klasörünü seç"));
+            install_paths(pick_paths(true, tx(L"Kurulacak mod klasörünü seç", L"Choose the mod folder to install")));
         }
     }
     ImGui::PopStyleVar(2);
@@ -398,14 +399,14 @@ void start_game()
     const bool started = coop ? mgr::launch_coop(*g.game_dir) : mgr::launch_game(*g.game_dir, eac ? nullptr : &g_launch_process);
     launch_trace(std::string("start game: ") + (started ? "ok" : "FAILED, error " + std::to_string(GetLastError())) + (eac ? " (EAC on)" : "") + (coop ? " (co-op)" : ""));
     if (!started) {
-        set_message("Oyun başlatılamadı.");
+        set_message(tx("Oyun başlatılamadı.", "Could not start the game."));
         g_launch = Launch::Idle;
         return;
     }
-    set_message(coop ? "Seamless Co-op başlatıldı."
-        : eac ? "EAC ile başlatıldı: çevrimiçi, modlar yüklenmez."
-        : g.loader == mgr::LoaderState::Installed ? "Oyun başlatıldı (EAC yok, çevrimiçi oynanmaz)."
-                                                  : "Oyun başlatıldı, ama loader kurulu değil: modlar yüklenmez.");
+    set_message(coop ? tx("Seamless Co-op başlatıldı.", "Seamless Co-op started.")
+        : eac ? tx("EAC ile başlatıldı: çevrimiçi, modlar yüklenmez.", "Started with EAC: online, mods will not load.")
+        : g.loader == mgr::LoaderState::Installed ? tx("Oyun başlatıldı (EAC yok, çevrimiçi oynanmaz).", "Game started (no EAC, you cannot play online).")
+                                                  : tx("Oyun başlatıldı, ama loader kurulu değil: modlar yüklenmez.", "Game started, but the loader is not installed: mods will not load."));
     g_launch = Launch::Started;
     g_launch_at = ImGui::GetTime();
 }
@@ -437,20 +438,20 @@ void poll_launch()
         }
         if (now - said_at > 1.0) { // tell what is being waited for
             said_at = now;
-            g.message = !up ? "Steam açılıyor…" : "Steam açıldı, giriş bekleniyor… (oyun kendiliğinden başlayacak)";
+            g.message = !up ? tx("Steam açılıyor…", "Opening Steam…") : tx("Steam açıldı, giriş bekleniyor… (oyun kendiliğinden başlayacak)", "Steam is open, waiting for sign-in… (the game will start by itself)");
         }
         if (now - g_launch_at > k_steam_timeout) {
             g_launch = Launch::Idle;
             ready_at = 0;
-            set_message("Steam açılamadı. Steam'i açıp giriş yap, sonra tekrar Oyunu Başlat'a bas.");
+            set_message(tx("Steam açılamadı. Steam'i açıp giriş yap, sonra tekrar Oyunu Başlat'a bas.", "Could not open Steam. Open Steam and sign in, then press Start Game again."));
         }
     } else if (g_launch == Launch::Started) {
         DWORD code = 0;
         const double age = now - g_launch_at;
         if (g_launch_process && WaitForSingleObject(g_launch_process, 0) == WAIT_OBJECT_0) {
             GetExitCodeProcess(g_launch_process, &code);
-            set_message("Oyun hemen kapandı (çıkış kodu " + std::to_string(code)
-                + "). Steam açık ve giriş yapılmış mı? Bir daha dene; olmazsa Günlük sekmesine bak.");
+            set_message(tx("Oyun hemen kapandı (çıkış kodu ", "The game closed right away (exit code ") + std::to_string(code)
+                + tx("). Steam açık ve giriş yapılmış mı? Bir daha dene; olmazsa Günlük sekmesine bak.", "). Is Steam open and signed in? Try again; if it still fails, check the Log tab."));
         } else if (age < k_early_exit || (!g_launch_process && !g.running && age < k_game_wait)) {
             return; // with EAC there is no process to watch: wait until the game itself shows up
         } else if (g.running && age < k_game_wait) { // older: the window sat minimized, the moment has passed
@@ -472,9 +473,9 @@ static constexpr double k_close_wait = 10;
 const char* launch_label()
 {
     if (g.running) {
-        return g_close_at && ImGui::GetTime() - g_close_at > k_close_wait ? "Zorla kapat" : "Oyunu Kapat";
+        return g_close_at && ImGui::GetTime() - g_close_at > k_close_wait ? tx("Zorla kapat", "Force close") : tx("Oyunu Kapat", "Close Game");
     }
-    return g_launch == Launch::WaitSteam ? "Steam bekleniyor…" : "Oyunu Başlat";
+    return g_launch == Launch::WaitSteam ? tx("Steam bekleniyor…", "Waiting for Steam…") : tx("Oyunu Başlat", "Start Game");
 }
 
 bool launch_waiting()
@@ -490,12 +491,12 @@ static void begin_launch()
     if (mgr::steam_running()) {
         start_game();
     } else if (!mgr::steam_installed()) {
-        set_message("Steam bulunamadı. Elden Ring Steam ile çalışır; Steam'i kurup giriş yap.");
+        set_message(tx("Steam bulunamadı. Elden Ring Steam ile çalışır; Steam'i kurup giriş yap.", "Steam was not found. Elden Ring runs through Steam; install Steam and sign in."));
     } else {
         mgr::open_steam();
         g_launch = Launch::WaitSteam;
         g_launch_at = ImGui::GetTime();
-        set_message("Steam açılıyor; giriş yapılınca oyun kendiliğinden başlayacak.");
+        set_message(tx("Steam açılıyor; giriş yapılınca oyun kendiliğinden başlayacak.", "Opening Steam; the game will start by itself once you sign in."));
     }
 }
 
@@ -518,7 +519,7 @@ void draw_launch_button()
         const bool force = g_close_at && ImGui::GetTime() - g_close_at > k_close_wait;
         if (ui::danger_button(launch_label())) {
             mgr::close_game(force);
-            g.message = force ? "Oyun zorla kapatıldı; kaydedilmemiş ilerleme kaybolmuş olabilir." : "Oyun kapatılıyor…";
+            g.message = force ? tx("Oyun zorla kapatıldı; kaydedilmemiş ilerleme kaybolmuş olabilir.", "The game was force closed; unsaved progress may be lost.") : tx("Oyun kapatılıyor…", "Closing the game…");
             g_close_at = ImGui::GetTime();
         }
         return;
@@ -543,7 +544,7 @@ void draw_loader_action()
     if (g.loader == mgr::LoaderState::Installed || !g.bundled_version || g.eac.state == mgr::EacState::On) {
         return;
     }
-    const char* label = g.loader == mgr::LoaderState::Outdated ? "Güncelle" : g.loader == mgr::LoaderState::Foreign ? "Yine de kur" : "Kur";
+    const char* label = g.loader == mgr::LoaderState::Outdated ? tx("Güncelle", "Update") : g.loader == mgr::LoaderState::Foreign ? tx("Yine de kur", "Install anyway") : tx("Kur", "Install");
     ImGui::PushFont(ui::small_font());
     if (ui::primary_button(label, !g.running)) {
         loader_action_clicked();
@@ -594,44 +595,44 @@ LogLine hook_line(const std::string& line)
     name = name.substr(0, name.find(" at "));
     const std::string status = colon == std::string::npos ? "" : line.substr(colon + 2);
     const bool ok = status == "MH_OK";
-    return { "YAMA", ok ? name + " yaması kuruldu" : name + " yaması kurulamadı (" + status + ")", line, ok ? ui::col::green : ui::col::red };
+    return { tx("YAMA", "PATCH"), ok ? name + tx(" yaması kuruldu", " patch installed") : name + tx(" yaması kurulamadı (", " patch failed (") + status + ")", line, ok ? ui::col::green : ui::col::red };
 }
 
 LogLine explain(const std::string& line)
 {
     const auto p = split_tabs(line);
     auto at = [&](size_t i) { return i < p.size() ? p[i] : std::string(); };
-    if (p[0] == "SESSION") return { "OTURUM", "Oyun açıldı  ·  " + at(1) + "  ·  loader " + at(2) + (at(3).empty() ? "" : "  ·  oyun " + at(3)), line, ui::col::gold };
-    if (p[0] == "LOADED") return { "YÜKLENDİ", at(1) + "  ·  DLL mod çalışıyor", line, ui::col::green };
-    if (p[0] == "FAILED") return { "HATA", at(1) + " yüklenemedi  ·  Windows hata kodu " + at(2), line, ui::col::red };
-    if (p[0] == "FILES") return { "MOD", at(1) + "  ·  " + at(2) + " dosya oyuna verilecek", line, ui::col::green };
-    if (p[0] == "DISABLED") return { "KAPALI", at(1) + "  ·  kapalı olduğu için yüklenmedi", line, ui::col::text2 };
+    if (p[0] == "SESSION") return { tx("OTURUM", "SESSION"), tx("Oyun açıldı  ·  ", "Game started  ·  ") + at(1) + "  ·  loader " + at(2) + (at(3).empty() ? "" : tx("  ·  oyun ", "  ·  game ") + at(3)), line, ui::col::gold };
+    if (p[0] == "LOADED") return { tx("YÜKLENDİ", "LOADED"), at(1) + tx("  ·  DLL mod çalışıyor", "  ·  DLL mod running"), line, ui::col::green };
+    if (p[0] == "FAILED") return { tx("HATA", "ERROR"), at(1) + tx(" yüklenemedi  ·  Windows hata kodu ", " failed to load  ·  Windows error code ") + at(2), line, ui::col::red };
+    if (p[0] == "FILES") return { "MOD", at(1) + "  ·  " + at(2) + tx(" dosya oyuna verilecek", " file(s) passed to the game"), line, ui::col::green };
+    if (p[0] == "DISABLED") return { tx("KAPALI", "OFF"), at(1) + tx("  ·  kapalı olduğu için yüklenmedi", "  ·  not loaded because it is off"), line, ui::col::text2 };
     if (p[0] == "HOOKFAIL") {
-        return { "UYARI", at(2) == "pattern not found" ? at(1) + " oyunda bulunamadı (oyun güncellendi mi?): o dosyalar değiştirilemez"
-                                                       : at(1) + " yaması kurulamadı (" + at(2) + ")",
+        return { tx("UYARI", "WARNING"), at(2) == "pattern not found" ? at(1) + tx(" oyunda bulunamadı (oyun güncellendi mi?): o dosyalar değiştirilemez", " was not found in the game (was the game updated?): those files cannot be replaced")
+                                                       : at(1) + tx(" yaması kurulamadı (", " patch failed (") + at(2) + ")",
             line, ui::col::orange };
     }
     if (p[0] == "CRASH") {
-        return { "ÇÖKME", "Oyun çöktü  ·  " + mgr::crash_code_text(at(3)) + "  ·  " + at(2) + (at(1) == "-" || at(1).empty() ? "" : "  ·  sebep olabilecek mod: " + at(1)),
+        return { tx("ÇÖKME", "CRASH"), tx("Oyun çöktü  ·  ", "Game crashed  ·  ") + mgr::crash_code_text(at(3)) + "  ·  " + at(2) + (at(1) == "-" || at(1).empty() ? "" : tx("  ·  sebep olabilecek mod: ", "  ·  mod that may be the cause: ") + at(1)),
             line, ui::col::red };
     }
     if (starts(line, "Override ")) {
         const std::string rel = line.substr(9), by = serving(rel);
-        return { "DOSYA", rel + (by.empty() ? "" : "  ←  " + by), line, ui::col::accent };
+        return { tx("DOSYA", "FILE"), rel + (by.empty() ? "" : "  ←  " + by), line, ui::col::accent };
     }
-    if (starts(line, "Sound override ")) return { "SES", line.substr(15), line, ui::col::accent };
+    if (starts(line, "Sound override ")) return { tx("SES", "SOUND"), line.substr(15), line, ui::col::accent };
     if (starts(line, "Hook ")) return hook_line(line);
     if (starts(line, "Enable hooks: ")) {
         const bool ok = line.ends_with("MH_OK");
-        return { "YAMA", ok ? "Bütün yamalar etkin" : "Yamalar etkinleştirilemedi (" + line.substr(14) + ")", line, ok ? ui::col::green : ui::col::red };
+        return { tx("YAMA", "PATCH"), ok ? tx("Bütün yamalar etkin", "All patches active") : tx("Yamalar etkinleştirilemedi (", "Could not activate the patches (") + line.substr(14) + ")", line, ok ? ui::col::green : ui::col::red };
     }
-    if (starts(line, "Crash detector on")) return { "BİLGİ", "Çökme izleme açık: oyun çökerse sebebi buraya yazılır", line, ui::col::info };
-    if (starts(line, "Crash detector off")) return { "UYARI", "Çökme izleme kapalı: günlük dosyasına yazılamıyor", line, ui::col::orange };
+    if (starts(line, "Crash detector on")) return { tx("BİLGİ", "INFO"), tx("Çökme izleme açık: oyun çökerse sebebi buraya yazılır", "Crash detection on: if the game crashes, the reason is written here"), line, ui::col::info };
+    if (starts(line, "Crash detector off")) return { tx("UYARI", "WARNING"), tx("Çökme izleme kapalı: günlük dosyasına yazılamıyor", "Crash detection off: the log file cannot be written"), line, ui::col::orange };
     if (starts(line, "Found ") && line.ends_with(" DLL mods")) {
-        return { "BİLGİ", line.substr(6, line.size() - 15) + " DLL mod bulundu", line, ui::col::info };
+        return { tx("BİLGİ", "INFO"), line.substr(6, line.size() - 15) + tx(" DLL mod bulundu", " DLL mod(s) found"), line, ui::col::info };
     }
-    if (starts(line, "No file mods found")) return { "BİLGİ", "Açık (DLL olmayan) mod yok; dosya kancaları kurulmadı", line, ui::col::info };
-    if (starts(line, "Folder unreadable: ")) return { "UYARI", "Klasör okunamadı: " + line.substr(19), line, ui::col::orange };
+    if (starts(line, "No file mods found")) return { tx("BİLGİ", "INFO"), tx("Açık (DLL olmayan) mod yok; dosya kancaları kurulmadı", "No file (non-DLL) mods are on; file hooks were not installed"), line, ui::col::info };
+    if (starts(line, "Folder unreadable: ")) return { tx("UYARI", "WARNING"), tx("Klasör okunamadı: ", "Could not read the folder: ") + line.substr(19), line, ui::col::orange };
     return { "", line, line, ui::col::text2 };
 }
 
@@ -663,27 +664,27 @@ void build_log_lines()
 // pasted to a mod's author without giving the Windows account name away.
 std::string build_report()
 {
-    std::string r = "Elden Mod Manager sorun raporu\n";
-    r += "Oyun sürümü: " + (g.game_version.empty() ? std::string("bilinmiyor") : g.game_version) + "\n";
-    const char* loader[] = { "kurulu değil", "kurulu", "eski sürüm", "başka bir dinput8.dll" };
-    r += std::string("Loader: ") + loader[(int)g.loader] + (g.bundled_version ? "  (pakette " + mgr::version_string(g.bundled_version) + ")" : "") + "\n";
-    const char* eac[] = { "açık", "kapalı", "bozuk" };
+    std::string r = tx("Elden Mod Manager sorun raporu\n", "Elden Mod Manager problem report\n");
+    r += tx("Oyun sürümü: ", "Game version: ") + (g.game_version.empty() ? std::string(tx("bilinmiyor", "unknown")) : g.game_version) + "\n";
+    const char* loader[] = { tx("kurulu değil", "not installed"), tx("kurulu", "installed"), tx("eski sürüm", "old version"), tx("başka bir dinput8.dll", "another dinput8.dll") };
+    r += std::string("Loader: ") + loader[(int)g.loader] + (g.bundled_version ? tx("  (pakette ", "  (bundled ") + mgr::version_string(g.bundled_version) + ")" : "") + "\n";
+    const char* eac[] = { tx("açık", "on"), tx("kapalı", "off"), tx("bozuk", "broken") };
     r += std::string("Anti-cheat: ") + eac[(int)g.eac.state] + "\n";
-    r += "\nModlar (" + std::to_string(g.mods.size()) + "):\n";
+    r += tx("\nModlar (", "\nMods (") + std::to_string(g.mods.size()) + "):\n";
     for (const auto& m : g.mods) {
-        const char* last[] = { "görülmedi", "yüklendi", "hata" };
-        r += "- " + m.name + "  [" + (m.kind == mgr::ModKind::Dll ? "DLL" : "dosya modu") + ", " + (m.enabled ? "açık" : "kapalı")
-            + ", son oturum: " + last[(int)m.last] + "]";
+        const char* last[] = { tx("görülmedi", "not seen"), tx("yüklendi", "loaded"), tx("hata", "error") };
+        r += "- " + m.name + "  [" + (m.kind == mgr::ModKind::Dll ? "DLL" : tx("dosya modu", "file mod")) + ", " + (m.enabled ? tx("açık", "on") : tx("kapalı", "off"))
+            + tx(", son oturum: ", ", last session: ") + last[(int)m.last] + "]";
         if (auto c = g.conflict_count.find(m.name); c != g.conflict_count.end() && m.kind == mgr::ModKind::Files) {
-            r += "  " + std::to_string(c->second) + " dosya çakışıyor";
+            r += "  " + std::to_string(c->second) + tx_n((size_t)c->second, " dosya çakışıyor", " file conflict", " file conflicts");
         }
         r += "\n";
     }
     if (g.log.crash) {
         const auto& c = *g.log.crash;
-        r += "\nSon çökme: " + mgr::crash_code_text(c.code) + "  ·  " + c.module + (c.mod.empty() ? "" : "  ·  sebep olabilecek mod: " + c.mod) + "\n";
+        r += tx("\nSon çökme: ", "\nLast crash: ") + mgr::crash_code_text(c.code) + "  ·  " + c.module + (c.mod.empty() ? "" : tx("  ·  sebep olabilecek mod: ", "  ·  mod that may be the cause: ") + c.mod) + "\n";
     }
-    r += "\nSon oturum günlüğü:\n" + g.log_text;
+    r += tx("\nSon oturum günlüğü:\n", "\nLast session log:\n") + g.log_text;
     wchar_t home[MAX_PATH * 2];
     if (DWORD n = GetEnvironmentVariableW(L"USERPROFILE", home, (DWORD)std::size(home)); n && n < std::size(home)) {
         const std::string h = u8(std::wstring(home, n));
@@ -698,12 +699,12 @@ void draw_log(float height)
 {
     ui::begin_card("log", ImVec2(0, height));
     if (g.log_lines.empty()) {
-        ui::text2("Günlük yok: oyun bu loader ile henüz açılmadı.");
-        if (ui::button("Sorun bildir")) {
+        ui::text2(tx("Günlük yok: oyun bu loader ile henüz açılmadı.", "No log: the game has not been started with this loader yet."));
+        if (ui::button(tx("Sorun bildir", "Report a problem"))) {
             ImGui::SetClipboardText(build_report().c_str());
-            g.message = "Sorun raporu panoya kopyalandı.";
+            g.message = tx("Sorun raporu panoya kopyalandı.", "Problem report copied to the clipboard.");
         }
-        ImGui::SetItemTooltip("Sürümleri ve mod listesini panoya kopyalar; mod yapımcısına yapıştırabilirsin.");
+        ImGui::SetItemTooltip(tx("Sürümleri ve mod listesini panoya kopyalar; mod yapımcısına yapıştırabilirsin.", "Copies the versions and mod list to the clipboard; you can paste it to a mod author."));
         ui::end_card();
         return;
     }
@@ -716,23 +717,23 @@ void draw_log(float height)
         ImGui::TextUnformatted(copied);
         ImGui::PopStyleColor();
     } else {
-        ui::text2("Son oturum  ·  satıra tıklayınca o satır kopyalanır");
+        ui::text2(tx("Son oturum  ·  satıra tıklayınca o satır kopyalanır", "Last session  ·  click a line to copy it"));
     }
-    const char* copy_all = "Tümünü kopyala";
-    const char* report = "Sorun bildir";
+    const char* copy_all = tx("Tümünü kopyala", "Copy all");
+    const char* report = tx("Sorun bildir", "Report a problem");
     const float pad2 = ImGui::GetStyle().FramePadding.x * 2;
     ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(copy_all).x - ImGui::CalcTextSize(report).x - pad2 * 2
         - ImGui::GetStyle().ItemSpacing.x);
     if (ui::button(report)) {
         ImGui::SetClipboardText(build_report().c_str());
-        copied = "Sorun raporu panoya kopyalandı";
+        copied = tx("Sorun raporu panoya kopyalandı", "Problem report copied to the clipboard");
         copied_at = ImGui::GetTime();
     }
-    ImGui::SetItemTooltip("Sürümleri, mod listesini ve son oturumu panoya kopyalar; mod yapımcısına yapıştırabilirsin. Kullanıcı klasörün gizlenir.");
+    ImGui::SetItemTooltip(tx("Sürümleri, mod listesini ve son oturumu panoya kopyalar; mod yapımcısına yapıştırabilirsin. Kullanıcı klasörün gizlenir.", "Copies the versions, mod list and last session to the clipboard; you can paste it to a mod author. Your user folder is hidden."));
     ImGui::SameLine();
     if (ui::button(copy_all)) {
         ImGui::SetClipboardText(g.log_text.c_str());
-        copied = "Bütün log panoya kopyalandı";
+        copied = tx("Bütün log panoya kopyalandı", "Whole log copied to the clipboard");
         copied_at = ImGui::GetTime();
     }
     ImGui::Separator();
@@ -751,7 +752,7 @@ void draw_log(float height)
         const float h = ImGui::CalcTextSize(shown.c_str(), nullptr, false, wrap).y;
         if (ImGui::Selectable("##line", false, 0, ImVec2(0, h))) {
             ImGui::SetClipboardText(l.raw.c_str());
-            copied = "Satır panoya kopyalandı";
+            copied = tx("Satır panoya kopyalandı", "Line copied to the clipboard");
             copied_at = ImGui::GetTime();
         }
         if (ImGui::IsItemHovered()) {
@@ -785,8 +786,8 @@ void draw_drop_overlay()
     const ImU32 edge = g.running ? ui::col::red : ui::col::accent;
     ui::glow(dl, ImVec2(inset, inset), ImVec2(size.x - inset, size.y - inset), edge, 1.0f, inset);
     dl->AddRect(ImVec2(inset, inset), ImVec2(size.x - inset, size.y - inset), edge, inset, 0, 2.5f);
-    const char* title = g.running ? "Oyun açıkken kurulum yapılamaz" : "Bırak, kurulsun";
-    const char* sub = ".dll, .exe, .zip, .7z, .rar veya mod klasörü";
+    const char* title = g.running ? tx("Oyun açıkken kurulum yapılamaz", "Cannot install while the game is running") : tx("Bırak, kurulsun", "Drop to install");
+    const char* sub = tx(".dll, .exe, .zip, .7z, .rar veya mod klasörü", ".dll, .exe, .zip, .7z, .rar or a mod folder");
     ImFont* tf = ui::title_font();
     const ImVec2 ts = tf->CalcTextSizeA(tf->FontSize, FLT_MAX, 0, title);
     dl->AddText(tf, tf->FontSize, ImVec2((size.x - ts.x) * 0.5f, size.y * 0.5f - ts.y), ui::col::text, title);
@@ -804,16 +805,16 @@ void draw_modals()
     if (ImGui::BeginPopupModal("overwrite", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         if (!g.pending.empty()) {
             const mgr::InstallPlan p = g.pending.front();
-            popup_title("\"" + p.name + "\" zaten kurulu");
-            ui::text2("Eski dosyalar silinip yenisi kurulsun mu?");
+            popup_title("\"" + p.name + tx("\" zaten kurulu", "\" is already installed"));
+            ui::text2(tx("Eski dosyalar silinip yenisi kurulsun mu?", "Delete the old files and install the new ones?"));
             ImGui::Dummy(ImVec2(0, 4));
-            if (ui::primary_button("Üzerine yaz")) {
+            if (ui::primary_button(tx("Üzerine yaz", "Overwrite"))) {
                 g.pending.erase(g.pending.begin());
                 queue_install({ { {}, true, p } });
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if (ui::button("Vazgeç")) {
+            if (ui::button(tx("Vazgeç", "Cancel"))) {
                 mgr::discard_install(p);
                 g.pending.erase(g.pending.begin());
                 ImGui::CloseCurrentPopup();
@@ -830,16 +831,16 @@ void draw_modals()
     }
     center_popup();
     if (ImGui::BeginPopupModal("foreign", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
-        popup_title("Başka bir dinput8.dll var");
-        ui::text2("Oyun klasöründe başka bir modun dinput8.dll dosyası var.");
-        ui::text2("Üzerine yazılırsa o mod çalışmaz. Eski dosya dinput8.dll.bak olarak saklanır.");
+        popup_title(tx("Başka bir dinput8.dll var", "There is another dinput8.dll"));
+        ui::text2(tx("Oyun klasöründe başka bir modun dinput8.dll dosyası var.", "The game folder has another mod's dinput8.dll."));
+        ui::text2(tx("Üzerine yazılırsa o mod çalışmaz. Eski dosya dinput8.dll.bak olarak saklanır.", "If you overwrite it, that mod will stop working. The old file is kept as dinput8.dll.bak."));
         ImGui::Dummy(ImVec2(0, 4));
-        if (ui::primary_button("Loader'ı kur")) {
+        if (ui::primary_button(tx("Loader'ı kur", "Install loader"))) {
             install_loader();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ui::button("Vazgeç")) {
+        if (ui::button(tx("Vazgeç", "Cancel"))) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();

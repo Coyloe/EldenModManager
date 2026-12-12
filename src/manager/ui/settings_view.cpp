@@ -1,4 +1,5 @@
 // "Ayarlar": game folder and text size here, the other sections in settings_*.cpp. Each is a card; changes are saved at once (manager.ini).
+#include "lang.h"
 #include "app_state.h"
 #include "host.h"
 #include "settings.h"
@@ -25,16 +26,24 @@ void draw_settings(float height)
 {
     ImGui::BeginChild("settings", ImVec2(0, height)); // scrolls when the window is short
 
-    begin_setting("set_game", "Oyun klasörü", "Modların kurulacağı, eldenring.exe dosyasının bulunduğu klasör.");
+    begin_setting("set_language", "Dil / Language", tx("Programın dili; hemen uygulanır.", "The language of the program; applies at once."));
+    static const char* const languages[] = { "Türkçe", "English" };
+    int language = lang::english ? 1 : 0;
+    if (ui::segmented("language", &language, languages, 2)) {
+        set_language(language == 1);
+    }
+    ui::end_card();
+
+    begin_setting("set_game", tx("Oyun klasörü", "Game folder"), tx("Modların kurulacağı, eldenring.exe dosyasının bulunduğu klasör.", "The folder with eldenring.exe, where mods are installed."));
     ui::text2_clipped(u8(g.game_dir->native()), ImGui::GetContentRegionAvail().x);
-    if (ui::button("Oyun klasörünü değiştir")) {
+    if (ui::button(tx("Oyun klasörünü değiştir", "Change game folder"))) {
         choose_game_dir();
     }
     ui::end_card();
 
-    begin_setting("set_text", "Yazı boyutu", "Yazıları ve düğmeleri küçültür ya da büyütür; hemen uygulanır.");
+    begin_setting("set_text", tx("Yazı boyutu", "Text size"), tx("Yazıları ve düğmeleri küçültür ya da büyütür; hemen uygulanır.", "Makes text and buttons smaller or larger; applies at once."));
     static const int sizes[] = { 90, 100, 115 };
-    const char* labels[] = { "%90", "%100", "%115" };
+    const char* labels[] = { tx("%90", "90%"), tx("%100", "100%"), tx("%115", "115%") };
     int current = g.text_size == 90 ? 0 : g.text_size == 115 ? 2 : 1;
     if (ui::segmented("text_size", &current, labels, 3)) {
         g.text_size = sizes[current];
@@ -43,13 +52,13 @@ void draw_settings(float height)
     }
     ui::end_card();
 
-    settings_heading("Davranış");
+    settings_heading(tx("Davranış", "Behavior"));
     draw_settings_behavior();
     draw_settings_self_update();
-    settings_heading("Yedekler ve klasörler");
+    settings_heading(tx("Yedekler ve klasörler", "Backups and folders"));
     draw_settings_backups();
     draw_settings_mod_backup();
-    settings_heading("Profiller");
+    settings_heading(tx("Profiller", "Profiles"));
     draw_settings_profiles();
 
     ImGui::EndChild();

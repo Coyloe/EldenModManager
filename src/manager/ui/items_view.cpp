@@ -1,6 +1,7 @@
 // "Eşya ver": search the item list (assets/items.tsv, RCDATA 202) and send a give request to the running game. The
 // loader (src/item_give.cpp) picks up <game>\item_give\*.req once a character is loaded.
 #define IMGUI_DEFINE_MATH_OPERATORS
+#include "lang.h"
 #include "app_state.h"
 #include "theme.h"
 
@@ -76,11 +77,11 @@ void load_items()
 
 // Category chips: label and the kind letter it filters ('G' also stands for any unknown kind).
 struct KindChip {
-    const char* label;
+    const char *tr, *en;
     char kind;
 };
-constexpr KindChip kKinds[] = { { "Hepsi", 0 }, { "Silah", 'W' }, { "Zırh", 'A' }, { "Tılsım", 'T' }, { "Eşya", 'G' },
-    { "Savaş Külü", 'S' } };
+constexpr KindChip kKinds[] = { { "Hepsi", "All", 0 }, { "Silah", "Weapons", 'W' }, { "Zırh", "Armor", 'A' }, { "Tılsım", "Talismans", 'T' }, { "Eşya", "Items", 'G' },
+    { "Savaş Külü", "Ashes of War", 'S' } };
 
 int chip_of(char k)
 {
@@ -115,11 +116,11 @@ void search()
 const char* kind_name(char k)
 {
     switch (k) {
-    case 'W': return "Silah";
-    case 'A': return "Zırh";
-    case 'T': return "Tılsım";
-    case 'S': return "Savaş Külü";
-    default: return "Eşya";
+    case 'W': return tx("Silah", "Weapon");
+    case 'A': return tx("Zırh", "Armor");
+    case 'T': return tx("Tılsım", "Talisman");
+    case 'S': return tx("Savaş Külü", "Ash of War");
+    default: return tx("Eşya", "Item");
     }
 }
 
@@ -163,7 +164,7 @@ void send_request(const Item& it, int qty)
             g_recent.pop_back();
         }
     } else {
-        g.message = "İstek yazılamadı: oyun klasörüne yazma izni yok.";
+        g.message = tx("İstek yazılamadı: oyun klasörüne yazma izni yok.", "Could not write the request: the game folder is not writable.");
     }
 }
 
@@ -171,17 +172,17 @@ void send_request(const Item& it, int qty)
 std::string blocker()
 {
     if (g.loader != mgr::LoaderState::Installed) {
-        return "Mod loader kurulu değil ya da eski: önce loader'ı kur.";
+        return tx("Mod loader kurulu değil ya da eski: önce loader'ı kur.", "The mod loader is missing or old: install the loader first.");
     }
     if (g.eac.state != mgr::EacState::Off) {
-        return "Easy Anti-Cheat açık: loader oyunda çalışmaz. Önce EAC'yi kapat.";
+        return tx("Easy Anti-Cheat açık: loader oyunda çalışmaz. Önce EAC'yi kapat.", "Easy Anti-Cheat is on: the loader does not run in the game. Turn EAC off first.");
     }
     if (!g.running) {
-        return "Oyun açık değil. Oyunu Başlat ile aç ve bir karakterle oyuna gir.";
+        return tx("Oyun açık değil. Oyunu Başlat ile aç ve bir karakterle oyuna gir.", "The game is not running. Start it with Start Game and load a character.");
     }
     std::error_code ec;
     if (!fs::is_directory(request_dir(), ec)) {
-        return "Oyundaki loader bu özelliği tanımıyor: oyunu yeni loader ile yeniden başlat.";
+        return tx("Oyundaki loader bu özelliği tanımıyor: oyunu yeni loader ile yeniden başlat.", "The loader in the running game does not support this: restart the game with the new loader.");
     }
     return "";
 }
@@ -461,7 +462,7 @@ bool category_bar(float u)
     char cnt[6][16];
     for (int c = 0; c < 6; ++c) {
         snprintf(cnt[c], sizeof(cnt[c]), "%d", g_kind_count[c]);
-        lw[c] = ImGui::CalcTextSize(kKinds[c].label).x;
+        lw[c] = ImGui::CalcTextSize(tx(kKinds[c].tr, kKinds[c].en)).x;
         cw[c] = sf->CalcTextSizeA(sf->FontSize, FLT_MAX, 0, cnt[c]).x;
         total += lw[c] + cgap + cw[c] + gap;
     }
@@ -485,7 +486,7 @@ bool category_bar(float u)
         }
         const bool active = g_filter == c;
         const float lit = std::fmax(ui::ease(hid + 1, active ? 1.0f : 0.0f, 16.0f), ui::ease(hid + 2, hot ? 1.0f : 0.0f, 22.0f, false));
-        dl->AddText(ImVec2(x, ty - 1.2f * u * lit), ui::mix(ui::col::text2, active ? ui::col::gold : ui::col::text, lit), kKinds[c].label);
+        dl->AddText(ImVec2(x, ty - 1.2f * u * lit), ui::mix(ui::col::text2, active ? ui::col::gold : ui::col::text, lit), tx(kKinds[c].tr, kKinds[c].en));
         if (counts) {
             dl->AddText(sf, sf->FontSize, ImVec2(x + lw[c] + cgap, ty + (ImGui::GetFontSize() - sf->FontSize) * 0.5f),
                 ui::with_alpha(ui::mix(ui::col::text2, ui::col::accent, lit), 0.55f + 0.35f * lit), cnt[c]);
@@ -502,7 +503,7 @@ bool category_bar(float u)
     }
     // How many were found, at the right end when there is room.
     char found[32];
-    snprintf(found, sizeof(found), "%zu eşya", g_found.size());
+    snprintf(found, sizeof(found), tx("%zu eşya", "%zu items"), g_found.size());
     const float fw = sf->CalcTextSizeA(sf->FontSize, FLT_MAX, 0, found).x;
     if (x + 12 * u < p0.x + avail - fw) {
         dl->AddText(sf, sf->FontSize, ImVec2(p0.x + avail - fw, ty + (ImGui::GetFontSize() - sf->FontSize) * 0.5f), ui::col::text2, found);
@@ -556,9 +557,9 @@ void draw_give_model(const fs::path& model_file, float width)
         search();
     }
     const Item* it = item_for_model(model_file);
-    const std::string why = it ? blocker() : "Bu modelin eşya listesinde karşılığı yok.";
+    const std::string why = it ? blocker() : tx("Bu modelin eşya listesinde karşılığı yok.", "This model has no matching entry in the item list.");
     ui::set_next_button_width(width);
-    if (ui::primary_button("Karaktere ver", why.empty())) {
+    if (ui::primary_button(tx("Karaktere ver", "Give to character"), why.empty())) {
         send_request(*it, 1);
     }
     if (!why.empty()) {
@@ -569,7 +570,7 @@ void draw_give_model(const fs::path& model_file, float width)
         const bool waiting = pending_requests() > 0;
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(waiting ? ui::col::text2 : ui::col::green));
-        ImGui::TextWrapped("%s", waiting ? "İstek bekliyor: karakter yüklenince verilecek." : "Verildi. Envanterine bak.");
+        ImGui::TextWrapped("%s", waiting ? tx("İstek bekliyor: karakter yüklenince verilecek.", "Request waiting: it will be given when the character loads.") : tx("Verildi. Envanterine bak.", "Given. Check your inventory."));
         ImGui::PopStyleColor();
         ImGui::PopTextWrapPos();
     }
@@ -594,7 +595,7 @@ void items_list(float width, float height)
         want_search_focus = false;
         ImGui::SetKeyboardFocusHere();
     }
-    if (ImGui::InputTextWithHint("##q", "Eşya ara: Astrologer Gloves, Smithing Stone…", g_query, sizeof(g_query))) {
+    if (ImGui::InputTextWithHint("##q", tx("Eşya ara: Astrologer Gloves, Smithing Stone…", "Search items: Astrologer Gloves, Smithing Stone…"), g_query, sizeof(g_query))) {
         search();
         pick_first();
     }
@@ -656,8 +657,8 @@ void items_list(float width, float height)
     ImDrawList* ldl = ImGui::GetWindowDrawList();
     const double now = ImGui::GetTime();
     if (g_found.empty()) {
-        const char* msg = g_items.empty() ? "Eşya listesi yüklenemedi." : "Aramana uyan eşya yok.";
-        const char* hint = g_items.empty() ? "" : "Yazımı kontrol et ya da başka bir kategori seç.";
+        const char* msg = g_items.empty() ? tx("Eşya listesi yüklenemedi.", "Could not load the item list.") : tx("Aramana uyan eşya yok.", "No items match your search.");
+        const char* hint = g_items.empty() ? "" : tx("Yazımı kontrol et ya da başka bir kategori seç.", "Check the spelling or pick another category.");
         const float w = ImGui::GetContentRegionAvail().x;
         const ImVec2 at = ImGui::GetCursorScreenPos();
         ui::diamond(ldl, ImVec2(at.x + w * 0.5f, at.y + 40 * u), 7 * u, ui::with_alpha(ui::col::frame, 0.5f));
@@ -756,7 +757,7 @@ void items_detail(float height)
     const std::string why = blocker();
     const double now = ImGui::GetTime();
     const Item* it = g_picked >= 0 ? &g_items[g_picked] : nullptr;
-    const char* warn = "Yalnızca çevrimdışı oyna: verilen eşyalarla çevrimiçi oynamak ban sebebi olabilir.";
+    const char* warn = tx("Yalnızca çevrimdışı oyna: verilen eşyalarla çevrimiçi oynamak ban sebebi olabilir.", "Play offline only: playing online with given items can get you banned.");
 
     if (!it) {
         const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -764,12 +765,12 @@ void items_detail(float height)
         ui::app_mark(64 * u, 0.9f);
         ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + 124 * u));
         ImGui::PushFont(ui::title_font());
-        const char* t = "Bir eşya seç";
+        const char* t = tx("Bir eşya seç", "Pick an item");
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - ImGui::CalcTextSize(t).x) * 0.5f);
         ImGui::TextUnformatted(t);
         ImGui::PopFont();
         ImGui::Dummy(ImVec2(0, 4 * u));
-        paragraph("Soldaki listeden seç, adedi ayarla ve Karaktere ver'e bas. Çift tıklarsan hemen verilir; ok tuşları da çalışır.", w, ui::col::text2, 5 * u);
+        paragraph(tx("Soldaki listeden seç, adedi ayarla ve Karaktere ver'e bas. Çift tıklarsan hemen verilir; ok tuşları da çalışır.", "Pick from the list on the left, set the amount and press Give to character. Double-click gives it right away; the arrow keys work too."), w, ui::col::text2, 5 * u);
         ImGui::Dummy(ImVec2(0, 14 * u));
         if (!why.empty()) {
             status_line(ui::col::orange, why, u);
@@ -813,7 +814,7 @@ void items_detail(float height)
         ImGui::Dummy(ImVec2(1, sf->FontSize + 4 * u));
         ui::title(it->name, ImGui::GetCursorPosX() + w - medal - 14 * u);
         ImGui::PushFont(sf);
-        ui::text2(("Kod  " + code_of(it->id)).c_str());
+        ui::text2((tx("Kod  ", "Code  ") + code_of(it->id)).c_str());
         ImGui::PopFont();
     }
     ImGui::Unindent(medal + 14 * u);
@@ -840,7 +841,7 @@ void items_detail(float height)
 
     // The button, and a ring and a sweep over it when a request has just gone out.
     ui::set_next_button_width(w);
-    const bool give = ui::primary_button("Karaktere ver", why.empty());
+    const bool give = ui::primary_button(tx("Karaktere ver", "Give to character"), why.empty());
     const ImVec2 b0 = ImGui::GetItemRectMin(), b1 = ImGui::GetItemRectMax();
     if (give) {
         send_request(*it, g_qty);
@@ -863,10 +864,10 @@ void items_detail(float height)
         status_line(ui::col::orange, why, u);
     } else if (waiting) {
         char t[96];
-        snprintf(t, sizeof(t), "%zu istek bekliyor: karakter yüklenince verilecek.", waiting);
+        snprintf(t, sizeof(t), tx("%zu istek bekliyor: karakter yüklenince verilecek.", "%zu request(s) waiting: they will be given when the character loads."), waiting);
         status_line(ui::col::info, t, u);
     } else if (!g_sent.empty()) {
-        status_line(ui::col::green, "Verildi: " + g_sent + ". Envanterine bak.", u);
+        status_line(ui::col::green, tx("Verildi: ", "Given: ") + g_sent + tx(". Envanterine bak.", ". Check your inventory."), u);
     }
 
     // Recently given: tap one to pick it again. Only as many as fit above the warning at the foot.
@@ -879,7 +880,7 @@ void items_detail(float height)
     if (fit > 0 && !g_recent.empty()) {
         ImGui::Dummy(ImVec2(0, 8 * u));
         ImFont* sf = ui::small_font();
-        ui::tracked_text(dl, sf, sf->FontSize * 0.92f, ImGui::GetCursorScreenPos(), ui::col::text2, "SON VERİLENLER", 1.8f * u);
+        ui::tracked_text(dl, sf, sf->FontSize * 0.92f, ImGui::GetCursorScreenPos(), ui::col::text2, tx("SON VERİLENLER", "RECENTLY GIVEN"), 1.8f * u);
         ImGui::Dummy(ImVec2(1, sf->FontSize + 6 * u));
         for (size_t k = 0; k < g_recent.size() && k < fit; ++k) {
             const Recent& rc = g_recent[k];

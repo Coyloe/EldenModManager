@@ -1,4 +1,5 @@
 // Installer file, shortcut and registry work (setup_core.h). Tests: tests/setup_tests.cpp (files and shortcuts only).
+#include "lang.h"
 #include "setup/setup_core.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -64,11 +65,11 @@ std::string install_files(const fs::path& dir, const std::vector<File>& files)
     std::error_code ec;
     fs::create_directories(dir, ec);
     if (ec) {
-        return "Kurulum klasörü oluşturulamadı: " + u8(dir.native());
+        return tx("Kurulum klasörü oluşturulamadı: ", "Could not create the install folder: ") + u8(dir.native());
     }
     for (const File& f : files) {
         if (in_use(dir / f.name)) {
-            return u8(f.name) + " kullanımda (Elden Mod Manager açık olabilir). Kapatıp tekrar dene.";
+            return u8(f.name) + tx(" kullanımda (Elden Mod Manager açık olabilir). Kapatıp tekrar dene.", " is in use (Elden Mod Manager may be open). Close it and try again.");
         }
     }
     auto drop_temps = [&] {
@@ -79,7 +80,7 @@ std::string install_files(const fs::path& dir, const std::vector<File>& files)
     for (const File& f : files) {
         if (!write_file(dir / (std::wstring(f.name) + L".new"), f.data, f.size)) {
             drop_temps();
-            return u8(f.name) + " yazılamadı (disk dolu ya da izin yok).";
+            return u8(f.name) + tx(" yazılamadı (disk dolu ya da izin yok).", " could not be written (disk full or no permission).");
         }
     }
     // shortcut: a swap failing halfway leaves a mixed version; the in-use check above makes that unlikely, rerun fixes it.
@@ -87,7 +88,7 @@ std::string install_files(const fs::path& dir, const std::vector<File>& files)
         const fs::path target = dir / f.name;
         if (!MoveFileExW((target.native() + L".new").c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             drop_temps();
-            return u8(f.name) + " yerine konamadı. Kurulumu yeniden çalıştır.";
+            return u8(f.name) + tx(" yerine konamadı. Kurulumu yeniden çalıştır.", " could not be put in place. Run setup again.");
         }
     }
     return "";
@@ -99,7 +100,7 @@ std::string remove_files(const fs::path& dir, const std::vector<std::wstring>& n
     all.push_back(L"manager.ini");
     for (const auto& n : all) {
         if (in_use(dir / n)) {
-            return u8(n) + " kullanımda (Elden Mod Manager açık olabilir). Kapatıp tekrar dene.";
+            return u8(n) + tx(" kullanımda (Elden Mod Manager açık olabilir). Kapatıp tekrar dene.", " is in use (Elden Mod Manager may be open). Close it and try again.");
         }
     }
     std::string failed;
@@ -113,7 +114,7 @@ std::string remove_files(const fs::path& dir, const std::vector<std::wstring>& n
     if (fs::is_empty(dir, ec) && !ec) {
         fs::remove(dir, ec);
     }
-    return failed.empty() ? "" : "Silinemedi (kullanımda olabilir): " + failed;
+    return failed.empty() ? "" : tx("Silinemedi (kullanımda olabilir): ", "Could not delete (may be in use): ") + failed;
 }
 
 fs::path default_dir()
@@ -140,7 +141,7 @@ bool create_shortcut(const fs::path& lnk, const fs::path& target)
     link->SetPath(target.c_str());
     link->SetWorkingDirectory(target.parent_path().c_str());
     link->SetIconLocation(target.c_str(), 0);
-    link->SetDescription(L"Elden Ring mod yöneticisi");
+    link->SetDescription(tx(L"Elden Ring mod yöneticisi", L"Elden Ring mod manager"));
     IPersistFile* file = nullptr;
     bool ok = SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file)));
     if (ok) {

@@ -1,5 +1,6 @@
 // Frame layout: header (brand, page titles) / page (title, four status cards, content) / footer (game state, Add, Launch).
 #define IMGUI_DEFINE_MATH_OPERATORS
+#include "lang.h"
 #include "app_state.h"
 #include "host.h"
 #include "model_gpu.h"
@@ -25,7 +26,7 @@ std::string upper_tr(const std::string& s)
 {
     std::wstring w = wide(s);
     for (auto& c : w) {
-        c = c == L'i' ? L'İ' : c == L'ı' ? L'I' : c;
+        c = lang::english ? c : c == L'i' ? L'İ' : c == L'ı' ? L'I' : c;
     }
     CharUpperBuffW(w.data(), (DWORD)w.size());
     return u8(w);
@@ -80,7 +81,7 @@ void apply_probe(const Probe& p)
         g.game_version = p.game_version;
         g.game_exe_version = p.exe_version;
     } else if (g.game_version.empty()) {
-        g.game_version = "bilinmiyor";
+        g.game_version = tx("bilinmiyor", "unknown");
     }
     g.loader = p.loader;
     g.eac = p.eac;
@@ -129,12 +130,12 @@ std::string missing_detail(const std::string& bundled)
 {
     std::error_code ec;
     if (fs::exists(*g.game_dir / L"_dinput8.dll", ec)) {
-        return "Anti-cheat Toggler kapatmış (_dinput8.dll)";
+        return tx("Anti-cheat Toggler kapatmış (_dinput8.dll)", "Turned off by Anti-cheat Toggler (_dinput8.dll)");
     }
     if (fs::exists(*g.game_dir / L"dinput8.dll.disabled", ec)) {
-        return "EAC açık olduğu için kapalı";
+        return tx("EAC açık olduğu için kapalı", "Off because EAC is on");
     }
-    return "Modlar yüklenmez  ·  paket: " + bundled;
+    return tx("Modlar yüklenmez  ·  paket: ", "Mods will not load  ·  bundled: ") + bundled;
 }
 
 // One slot of the status strip: a small tracked label, the value with its state diamond, a quiet detail line.
@@ -188,11 +189,11 @@ void draw_status_cards()
 
     const ui::Tone game_tone = g.running ? ui::Tone::Green : ui::Tone::Grey;
     at(0);
-    slot_text("Oyun", game_tone, g.running ? "Çalışıyor" : "Kapalı",
-        "Sürüm " + g.game_version + (g.running ? "  ·  değişiklikler kilitli" : ""), tw);
+    slot_text(tx("Oyun", "Game"), game_tone, g.running ? tx("Çalışıyor", "Running") : tx("Kapalı", "Closed"),
+        tx("Sürüm ", "Version ") + g.game_version + (g.running ? tx("  ·  değişiklikler kilitli", "  ·  changes locked") : ""), tw);
     done();
     if (!g.game_exe_version.empty() && hovered(0)) {
-        ImGui::SetTooltip("Oyunun gösterdiği sürüm %s  ·  eldenring.exe %s", g.game_version.c_str(), g.game_exe_version.c_str());
+        ImGui::SetTooltip(tx("Oyunun gösterdiği sürüm %s  ·  eldenring.exe %s", "Version shown by the game %s  ·  eldenring.exe %s"), g.game_version.c_str(), g.game_exe_version.c_str());
     }
 
     const ui::Tone loader_tone = g.loader == mgr::LoaderState::Installed ? ui::Tone::Green
@@ -201,12 +202,12 @@ void draw_status_cards()
     at(1);
     const auto v = mgr::read_file_version(*g.game_dir / L"dinput8.dll");
     const std::string installed = v ? mgr::version_string(v->version) : "";
-    const std::string bundled = g.bundled_version ? mgr::version_string(g.bundled_version) : "yok";
+    const std::string bundled = g.bundled_version ? mgr::version_string(g.bundled_version) : tx("yok", "none");
     switch (g.loader) {
-    case mgr::LoaderState::Installed: slot_text("Loader", ui::Tone::Green, "Kurulu", installed, tw); break;
-    case mgr::LoaderState::Outdated: slot_text("Loader", ui::Tone::Orange, "Eski", installed + "  ·  yeni: " + bundled, tw); break;
-    case mgr::LoaderState::Missing: slot_text("Loader", ui::Tone::Red, "Kurulu değil", missing_detail(bundled), tw); break;
-    case mgr::LoaderState::Foreign: slot_text("Loader", ui::Tone::Red, "Başka bir dinput8.dll", "Başka bir modun dosyası", tw); break;
+    case mgr::LoaderState::Installed: slot_text("Loader", ui::Tone::Green, tx("Kurulu", "Installed"), installed, tw); break;
+    case mgr::LoaderState::Outdated: slot_text("Loader", ui::Tone::Orange, tx("Eski", "Outdated"), installed + tx("  ·  yeni: ", "  ·  new: ") + bundled, tw); break;
+    case mgr::LoaderState::Missing: slot_text("Loader", ui::Tone::Red, tx("Kurulu değil", "Not installed"), missing_detail(bundled), tw); break;
+    case mgr::LoaderState::Foreign: slot_text("Loader", ui::Tone::Red, tx("Başka bir dinput8.dll", "Another dinput8.dll"), tx("Başka bir modun dosyası", "File from another mod"), tw); break;
     }
     done();
     if (g.loader != mgr::LoaderState::Installed && g.bundled_version && g.eac.state != mgr::EacState::On) { // the action sits at the slot's right
@@ -221,9 +222,9 @@ void draw_status_cards()
                                                                : ui::Tone::Grey;
     at(2);
     switch (g.eac.state) {
-    case mgr::EacState::On: slot_text("Anti-cheat", ui::Tone::Green, "EAC açık", "Çevrimiçi oynanır, modlar yüklenmez", tw); break;
-    case mgr::EacState::Off: slot_text("Anti-cheat", ui::Tone::Grey, "EAC kapalı", "Çevrimdışı oynanır, modlar aktif edilebilir", tw); break;
-    case mgr::EacState::Broken: slot_text("Anti-cheat", ui::Tone::Red, "Bozuk", "Ayrıntı için üzerine gel", tw); break;
+    case mgr::EacState::On: slot_text("Anti-cheat", ui::Tone::Green, tx("EAC açık", "EAC on"), tx("Çevrimiçi oynanır, modlar yüklenmez", "Online play works, mods do not load"), tw); break;
+    case mgr::EacState::Off: slot_text("Anti-cheat", ui::Tone::Grey, tx("EAC kapalı", "EAC off"), tx("Çevrimdışı oynanır, modlar aktif edilebilir", "Offline play, mods can be turned on"), tw); break;
+    case mgr::EacState::Broken: slot_text("Anti-cheat", ui::Tone::Red, tx("Bozuk", "Broken"), tx("Ayrıntı için üzerine gel", "Hover for details"), tw); break;
     }
     done();
     (void)eac_tone;
@@ -241,25 +242,25 @@ void draw_status_cards()
     (void)session_tone;
     if (g.log.crash) {
         const auto& c = *g.log.crash;
-        slot_text("Son oturum", ui::Tone::Red, "Oyun çöktü",
-            c.mod.empty() ? "Bir moda bağlanamadı  ·  ayrıntı için üzerine gel" : "Muhtemel sebep: " + c.mod, tw);
+        slot_text(tx("Son oturum", "Last session"), ui::Tone::Red, tx("Oyun çöktü", "Game crashed"),
+            c.mod.empty() ? tx("Bir moda bağlanamadı  ·  ayrıntı için üzerine gel", "Not linked to a mod  ·  hover for details") : tx("Muhtemel sebep: ", "Likely cause: ") + c.mod, tw);
         done();
         if (hovered(3)) {
             ImGui::SetTooltip("%s", (g.log.started + "\n" + mgr::crash_code_text(c.code) + "  ·  " + c.module + "\n"
-                + (c.mod.empty() ? "Oyun çöktü; bir moda bağlanamadı (oyunun kendisi ya da DLL olmayan bir mod olabilir).\n"
-                                 : "Çökme " + c.mod + " DLL modunun kodunda ya da onun çağrısı sırasında oldu.\n")
-                + "DLL olmayan modlar kod çalıştırmadığı için sebep olarak gösterilemez.").c_str());
+                + (c.mod.empty() ? tx("Oyun çöktü; bir moda bağlanamadı (oyunun kendisi ya da DLL olmayan bir mod olabilir).\n", "The game crashed; it could not be linked to a mod (it may be the game itself or a non-DLL mod).\n")
+                                 : tx("Çökme ", "The crash happened in the code of ") + c.mod + tx(" DLL modunun kodunda ya da onun çağrısı sırasında oldu.\n", " (a DLL mod), or during a call it made.\n"))
+                + tx("DLL olmayan modlar kod çalıştırmadığı için sebep olarak gösterilemez.", "Non-DLL mods run no code, so they cannot be named as the cause.")).c_str());
         }
     } else if (g.log.present && !g.log.hook_failed.empty()) {
-        slot_text("Son oturum", ui::Tone::Orange, "Dosya modları çalışmamış olabilir", "Oyun güncellenmiş olabilir  ·  Günlük sekmesine bak", tw);
+        slot_text(tx("Son oturum", "Last session"), ui::Tone::Orange, tx("Dosya modları çalışmamış olabilir", "File mods may not have worked"), tx("Oyun güncellenmiş olabilir  ·  Günlük sekmesine bak", "The game may have been updated  ·  see the Log tab"), tw);
         done();
     } else if (g.log.present) {
-        const std::string counts = std::to_string(g.log.loaded.size() + g.log.files.size()) + " mod yüklendi, "
-            + std::to_string(g.log.failed.size()) + " hata";
-        slot_text("Son oturum", g.log.failed.empty() ? ui::Tone::Green : ui::Tone::Red, g.log.started, counts, tw);
+        const std::string counts = std::to_string(g.log.loaded.size() + g.log.files.size()) + tx_n(g.log.loaded.size() + g.log.files.size(), " mod yüklendi, ", " mod loaded, ", " mods loaded, ")
+            + std::to_string(g.log.failed.size()) + tx_n(g.log.failed.size(), " hata", " error", " errors");
+        slot_text(tx("Son oturum", "Last session"), g.log.failed.empty() ? ui::Tone::Green : ui::Tone::Red, g.log.started, counts, tw);
         done();
     } else {
-        slot_text("Son oturum", ui::Tone::Grey, "Henüz yok", "Oyun bu loader ile hiç açılmadı", tw);
+        slot_text(tx("Son oturum", "Last session"), ui::Tone::Grey, tx("Henüz yok", "None yet"), tx("Oyun bu loader ile hiç açılmadı", "The game has never been started with this loader"), tw);
         done();
     }
     ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + h + 1));
@@ -283,29 +284,29 @@ void draw_page_title(const char* name, const std::string& subtitle, bool actions
     const ImVec2 after = ImGui::GetCursorPos();
     if (actions) {
         const ImGuiStyle& st = ImGui::GetStyle();
-        const float folder_w = ImGui::CalcTextSize("Mod klasörünü aç").x + st.FramePadding.x * 2;
-        const float refresh_w = ImGui::CalcTextSize("Yenile").x + st.FramePadding.x * 2;
+        const float folder_w = ImGui::CalcTextSize(tx("Mod klasörünü aç", "Open mod folder")).x + st.FramePadding.x * 2;
+        const float refresh_w = ImGui::CalcTextSize(tx("Yenile", "Refresh")).x + st.FramePadding.x * 2;
         const bool hunt = g.tab == TabMods;
-        const float hunt_w = hunt ? ImGui::CalcTextSize("Çökmeyi bul").x + st.FramePadding.x * 2 + st.ItemSpacing.x : 0.0f;
+        const float hunt_w = hunt ? ImGui::CalcTextSize(tx("Çökmeyi bul", "Find crash")).x + st.FramePadding.x * 2 + st.ItemSpacing.x : 0.0f;
         const float y = p.y + (th - ImGui::GetFrameHeight()) * 0.5f;
         ImGui::SetCursorPos(ImVec2(ImGui::GetWindowContentRegionMax().x - folder_w - refresh_w - hunt_w - st.ItemSpacing.x, y));
         if (hunt) {
-            if (ui::button("Çökmeyi bul", !g.running)) {
+            if (ui::button(tx("Çökmeyi bul", "Find crash"), !g.running)) {
                 crash_hunt_start();
             }
-            ImGui::SetItemTooltip("Oyunu çökerten modu bulur: modların yarısını kapatıp dener, her turda sonucu sorar.");
+            ImGui::SetItemTooltip(tx("Oyunu çökerten modu bulur: modların yarısını kapatıp dener, her turda sonucu sorar.", "Finds the mod that crashes the game: it turns half the mods off, you test, and it asks the result each round."));
             ImGui::SameLine();
             ImGui::SetCursorPosY(y);
         }
-        if (ui::button("Yenile")) { // mods copied into mods\ by hand, inside an existing folder, change no stamp we watch
+        if (ui::button(tx("Yenile", "Refresh"))) { // mods copied into mods\ by hand, inside an existing folder, change no stamp we watch
             refresh_clicked();
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
-            ImGui::SetTooltip("Mod klasörünü yeniden tarar (elle eklenen ya da silinen modlar için).");
+            ImGui::SetTooltip(tx("Mod klasörünü yeniden tarar (elle eklenen ya da silinen modlar için).", "Scans the mod folder again (for mods added or deleted by hand)."));
         }
         ImGui::SameLine();
         ImGui::SetCursorPosY(y);
-        if (ui::button("Mod klasörünü aç")) {
+        if (ui::button(tx("Mod klasörünü aç", "Open mod folder"))) {
             open_mods_folder();
         }
     }
@@ -396,9 +397,9 @@ void draw_no_game()
 {
     ImGui::Dummy(ImVec2(0, ImGui::GetFrameHeight()));
     ui::begin_card("no_game", ImVec2(0, 0), true);
-    ImGui::TextUnformatted("ELDEN RING bulunamadı");
-    ui::text2("Steam kütüphanelerinde eldenring.exe yok. Oyunun Game klasörünü seç.");
-    if (ui::primary_button("Klasör seç")) {
+    ImGui::TextUnformatted(tx("ELDEN RING bulunamadı", "ELDEN RING not found"));
+    ui::text2(tx("Steam kütüphanelerinde eldenring.exe yok. Oyunun Game klasörünü seç.", "eldenring.exe was not found in your Steam libraries. Choose the game's Game folder."));
+    if (ui::primary_button(tx("Klasör seç", "Choose folder"))) {
         choose_game_dir();
     }
     ui::end_card();
@@ -418,7 +419,8 @@ void save_settings()
                               << "\nupdate_repo = " << g.update_repo
                               << "\ncoop_check = " << (g.coop_check ? 1 : 0)
                               << "\nguide_done = " << (g.guide_done ? 1 : 0)
-                              << "\nanimations = " << (ui::animations ? 1 : 0) << "\n";
+                              << "\nanimations = " << (ui::animations ? 1 : 0)
+                              << "\nlanguage = " << (lang::english ? "en" : "tr") << "\n";
 }
 
 void draw_empty_state(float height, const char* title, const std::string& sentence, const std::vector<std::string>& rows)
@@ -463,7 +465,7 @@ void draw_empty_state(float height, const char* title, const std::string& senten
 
 void choose_game_dir()
 {
-    auto picked = pick_paths(true, L"ELDEN RING\\Game klasörünü seç");
+    auto picked = pick_paths(true, tx(L"ELDEN RING\\Game klasörünü seç", L"Choose the ELDEN RING\\Game folder"));
     if (picked.empty()) {
         return;
     }
@@ -473,7 +475,7 @@ void choose_game_dir()
         dir /= L"Game";
     }
     if (!is_game_dir(dir)) {
-        g.message = "Seçilen klasörde eldenring.exe yok.";
+        g.message = tx("Seçilen klasörde eldenring.exe yok.", "There is no eldenring.exe in the chosen folder.");
         return;
     }
     g.game_dir = dir;
@@ -497,6 +499,7 @@ void app_init(HWND hwnd)
 
     // Saved choice first, then Steam.
     const Ini ini = read_ini(g.settings);
+    lang::english = !lang::system_is_turkish();
     if (const auto* saved = ini_get(ini, "manager", "game_dir"); saved && is_game_dir(wide(*saved))) {
         g.game_dir = fs::path(wide(*saved));
     } else {
@@ -535,6 +538,9 @@ void app_init(HWND hwnd)
     if (const auto* v = ini_get(ini, "manager", "animations")) {
         ui::animations = *v != "0";
     }
+    if (const auto* v = ini_get(ini, "manager", "language")) {
+        lang::english = *v != "tr";
+    }
     // %APPDATA% from the environment, so tests can point the manager at a fake one.
     if (DWORD n = GetEnvironmentVariableW(L"APPDATA", buf, (DWORD)std::size(buf)); n && n < std::size(buf)) {
         g.save_root = fs::path(buf) / L"EldenRing";
@@ -562,6 +568,24 @@ void app_drag_over(bool over)
 
 bool want_search_focus = false;
 
+void set_language(bool english)
+{
+    if (english == lang::english) {
+        return;
+    }
+    lang::english = english;
+    save_settings();
+    coop_update_forget_status();
+    self_update_forget_status();
+    updates_forget_status();
+    if (g.game_dir) {
+        refresh_clicked();
+        rescan_external();
+        refresh(true);
+    }
+    g.message.clear();
+}
+
 void refresh_clicked()
 {
     release_preview();
@@ -572,7 +596,7 @@ void refresh_clicked()
     } else if (g.tab == TabSaves) {
         rescan_saves();
     }
-    g.message = "Liste yenilendi, " + std::to_string(g.mods.size()) + " mod bulundu.";
+    g.message = tx("Liste yenilendi, ", "List refreshed, ") + std::to_string(g.mods.size()) + tx_n(g.mods.size(), " mod bulundu.", " mod found.", " mods found.");
 }
 
 // Ctrl+1..7 tabs, Ctrl+F search, F5 refresh. Ignored while a popup is open or text is being typed (except Ctrl+F).
@@ -667,17 +691,17 @@ void app_frame()
     ImGui::PopStyleColor();
 
     if (!g.game_dir) {
-        draw_page_title("Kurulum", "Oyun klasörünü seç", false);
+        draw_page_title(tx("Kurulum", "Setup"), tx("Oyun klasörünü seç", "Choose the game folder"), false);
         draw_no_game();
     } else {
-        const char* titles[] = { "Modlarım", "Harici Modlar", "Kayıtlar", "Eşya Ver", "Co-op", "Günlük", "Ayarlar" };
+        const char* titles[] = { tx("Modlarım", "My Mods"), tx("Harici Modlar", "External Mods"), tx("Kayıtlar", "Saves"), tx("Eşya Ver", "Give Items"), "Co-op", tx("Günlük", "Log"), tx("Ayarlar", "Settings") };
         int on = 0;
         for (const auto& m : g.mods) {
             on += m.enabled ? 1 : 0;
         }
-        const std::string subtitles[] = { std::to_string(g.mods.size()) + " mod  ·  " + std::to_string(on) + " açık",
-            "Loader dışından kurulan modlar", "Kayıt dosyaları ve yedekler", "Açık oyundaki karakterine eşya ver",
-            "Seamless Co-op şifresi ve ayarları", "Son oyun oturumunun kaydı", "Görünüm, davranış, yedekler ve profiller" };
+        const std::string subtitles[] = { std::to_string(g.mods.size()) + tx_n(g.mods.size(), " mod  ·  ", " mod  ·  ", " mods  ·  ") + std::to_string(on) + tx(" açık", " on"),
+            tx("Loader dışından kurulan modlar", "Mods installed outside the loader"), tx("Kayıt dosyaları ve yedekler", "Save files and backups"), tx("Açık oyundaki karakterine eşya ver", "Give items to your character in the running game"),
+            tx("Seamless Co-op şifresi ve ayarları", "Seamless Co-op password and settings"), tx("Son oyun oturumunun kaydı", "Record of the last game session"), tx("Görünüm, davranış, yedekler ve profiller", "Appearance, behavior, backups and profiles") };
         const bool settings = g.tab == TabSettings || g.tab == TabCoop; // no mod folder buttons or status cards there
         draw_page_title(titles[g.tab], subtitles[g.tab], !settings);
         if (!settings) {

@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "manager/core/mod_backup.h"
 
 #include <algorithm>
@@ -28,11 +29,11 @@ std::string make_mod_backup(const fs::path& game_dir, const fs::path& dest_dir, 
     const bool has_mods = fs::is_directory(game_dir / L"mods", ec);
     const bool has_ini = fs::is_regular_file(game_dir / L"mod_loader_config.ini", ec);
     if (!has_mods && !has_ini) {
-        return "Yedeklenecek mod ya da ayar bulunamadı.";
+        return tx("Yedeklenecek mod ya da ayar bulunamadı.", "No mods or settings found to back up.");
     }
     fs::create_directories(dest_dir, ec);
     if (ec) {
-        return "Yedek klasörü oluşturulamadı.";
+        return tx("Yedek klasörü oluşturulamadı.", "Could not create the backup folder.");
     }
     SYSTEMTIME t;
     GetLocalTime(&t);
@@ -52,12 +53,12 @@ std::string make_mod_backup(const fs::path& game_dir, const fs::path& dest_dir, 
     }
     if (!run_tar(args)) {
         fs::remove(tmp, ec);
-        return "Yedek oluşturulamadı (disk dolu ya da dosya kilitli olabilir).";
+        return tx("Yedek oluşturulamadı (disk dolu ya da dosya kilitli olabilir).", "Could not create the backup (the disk may be full or a file locked).");
     }
     fs::rename(tmp, file, ec);
     if (ec) {
         fs::remove(tmp, ec);
-        return "Yedek dosyası kaydedilemedi.";
+        return tx("Yedek dosyası kaydedilemedi.", "Could not save the backup file.");
     }
     if (out) {
         *out = file;
@@ -89,10 +90,10 @@ std::string restore_mod_backup(const fs::path& game_dir, const fs::path& zip)
 {
     std::error_code ec;
     if (!fs::is_regular_file(zip, ec)) {
-        return "Yedek dosyası bulunamadı.";
+        return tx("Yedek dosyası bulunamadı.", "Backup file not found.");
     }
     if (!run_tar(L"-x -f \"" + zip.native() + L"\" -C \"" + game_dir.native() + L"\"")) {
-        return "Yedek geri yüklenemedi (dosya kilitli olabilir).";
+        return tx("Yedek geri yüklenemedi (dosya kilitli olabilir).", "Could not restore the backup (a file may be locked).");
     }
     return "";
 }

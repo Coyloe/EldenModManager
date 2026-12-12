@@ -1,4 +1,5 @@
 // Save backups and restore (spec/SPEC-delta-v3.md §2). A save is only ever replaced through write_save_safely.
+#include "lang.h"
 #include "manager/core/manager_core.h"
 #include "manager/core/save_core.h"
 
@@ -93,7 +94,7 @@ std::string backup_save(const fs::path& backups, const SaveFile& save, const std
 {
     const std::vector<uint8_t> bytes = read_bytes(save.path);
     if (bytes.empty()) {
-        return "Kayıt dosyası okunamadı.";
+        return tx("Kayıt dosyası okunamadı.", "Could not read the save file.");
     }
     SYSTEMTIME t;
     GetLocalTime(&t);
@@ -117,7 +118,7 @@ std::string backup_save(const fs::path& backups, const SaveFile& save, const std
     const std::vector<uint8_t> copy = write_file(b.file, bytes) ? read_bytes(b.file) : std::vector<uint8_t> {};
     if (copy != bytes) {
         fs::remove_all(b.dir, ec);
-        return "Yedek yazılamadı (disk dolu ya da izin yok).";
+        return tx("Yedek yazılamadı (disk dolu ya da izin yok).", "Could not write the backup (disk full or no permission).");
     }
     b.intact = validate_save(copy).empty();
     b.characters = b.intact ? characters_of(copy) : "";
@@ -158,17 +159,17 @@ std::vector<Backup> list_backups(const fs::path& backups, const SaveFile& save)
 std::string write_save_safely(const fs::path& target, const std::vector<uint8_t>& bytes)
 {
     if (const std::string e = validate_save(bytes); !e.empty()) {
-        return "Yazılacak kayıt geçersiz, yazılmadı: " + e;
+        return tx("Yazılacak kayıt geçersiz, yazılmadı: ", "The save to be written is invalid and was not written: ") + e;
     }
     fs::path temp = target;
     temp += k_temp_suffix;
     if (!write_file(temp, bytes) || read_bytes(temp) != bytes) {
         DeleteFileW(temp.c_str());
-        return "Geçici dosya yazılamadı (disk dolu ya da izin yok); kayıt değişmedi.";
+        return tx("Geçici dosya yazılamadı (disk dolu ya da izin yok); kayıt değişmedi.", "Could not write the temporary file (disk full or no permission); the save did not change.");
     }
     if (!MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         DeleteFileW(temp.c_str());
-        return "Kayıt dosyası kullanımda (oyun ya da Steam açık olabilir); kayıt değişmedi.";
+        return tx("Kayıt dosyası kullanımda (oyun ya da Steam açık olabilir); kayıt değişmedi.", "The save file is in use (the game or Steam may be open); the save did not change.");
     }
     return "";
 }
@@ -176,19 +177,19 @@ std::string write_save_safely(const fs::path& target, const std::vector<uint8_t>
 std::string restore_backup(const fs::path& backups, const Backup& backup, const SaveFile& target)
 {
     if (backup.steam_id != target.steam_id) {
-        return "Bu yedek başka bir Steam hesabına ait; geri yüklenemez.";
+        return tx("Bu yedek başka bir Steam hesabına ait; geri yüklenemez.", "This backup belongs to another Steam account; it cannot be restored.");
     }
     const std::vector<uint8_t> bytes = read_bytes(backup.file);
     if (const std::string e = validate_save(bytes); !e.empty()) {
-        return "Yedek bozuk, geri yüklenmedi: " + e;
+        return tx("Yedek bozuk, geri yüklenmedi: ", "The backup is damaged and was not restored: ") + e;
     }
     if (std::to_wstring(save_steam_id(bytes)) != target.steam_id) {
-        return "Yedekteki kayıt başka bir Steam hesabına ait; geri yüklenemez.";
+        return tx("Yedekteki kayıt başka bir Steam hesabına ait; geri yüklenemez.", "The save in this backup belongs to another Steam account; it cannot be restored.");
     }
     std::error_code ec;
     if (fs::exists(target.path, ec)) {
         if (const std::string e = backup_save(backups, target, "geri-yukleme-oncesi", false); !e.empty()) {
-            return "Mevcut kaydın güvenlik yedeği alınamadı, geri yüklenmedi: " + e;
+            return tx("Mevcut kaydın güvenlik yedeği alınamadı, geri yüklenmedi: ", "Could not make a safety backup of the current save, so nothing was restored: ") + e;
         }
     }
     return write_save_safely(target.path, bytes);
@@ -223,7 +224,7 @@ std::string save_kind(const std::string& ext, const std::string& coop_ext,
     const std::string e = lower(ext); // with the dot
     const auto named = [&](const char* name) { return name + (" (" + e + ")"); };
     if (e == ".sl2") {
-        return named("Normal oyun");
+        return named(tx("Normal oyun", "Normal game"));
     }
     if (e == ".co2" || (!coop_ext.empty() && e == "." + lower(coop_ext))) {
         return named("Seamless Co-op");
@@ -241,7 +242,7 @@ std::string save_kind(const std::string& ext, const std::string& coop_ext,
             return mod + " (" + e + ")";
         }
     }
-    return named("Bilinmeyen mod");
+    return named(tx("Bilinmeyen mod", "Unknown mod"));
 }
 
 } // namespace save

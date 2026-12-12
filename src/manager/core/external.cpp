@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "manager/core/manager_core.h"
 
 #include <algorithm>
@@ -123,10 +124,10 @@ void add_toggler(Scan& s, std::vector<ExternalMod>& out)
         if (base_name(f) == L"anti_cheat_toggler_config.ini") {
             const Ini ini = read_ini(f);
             if (const auto* v = ini_get(ini, "anti_cheat_toggler", "auto_toggle_mods"); v && *v == "1") {
-                m.warnings.push_back("Anti-cheat Toggler, EAC'yi açarken modları kendisi kapatacak şekilde ayarlı ve bunu yaparken "
+                m.warnings.push_back(tx("Anti-cheat Toggler, EAC'yi açarken modları kendisi kapatacak şekilde ayarlı ve bunu yaparken "
                                      "bizim loader'ı da kapatıyor; sonra modlar yüklenmeyebilir. Ne yapmalısın: EAC'yi bu "
                                      "yöneticinin Anti-cheat anahtarıyla aç/kapat, Toggler'ı kullanma. Loader kartı kırmızıya "
-                                     "dönerse oradan yeniden kur.");
+                                     "dönerse oradan yeniden kur.", "Anti-cheat Toggler is set to turn mods off by itself when it turns EAC on, and that also turns off our loader; mods may then not load. What to do: turn EAC on and off with this manager's Anti-cheat switch and do not use the Toggler. If the Loader card turns red, install it again from there."));
             }
         }
     }
@@ -249,9 +250,9 @@ void add_modengine2(const fs::path& game_dir, const fs::path& toml, std::vector<
         m.detail = path + "  (" + u8(toml.lexically_relative(game_dir).native()) + ")";
         std::error_code ec;
         if (!fs::exists(toml.parent_path() / wide(path), ec)) {
-            m.warnings.push_back("ModEngine2 bu modu \"" + path + "\" klasöründe arıyor ama klasör yok, bu yüzden mod yüklenmiyor. "
+            m.warnings.push_back(tx("ModEngine2 bu modu \"", "ModEngine2 looks for this mod in \"") + path + tx("\" klasöründe arıyor ama klasör yok, bu yüzden mod yüklenmiyor. "
                                  "Ne yapmalısın: klasörü taşıdıysan ya da sildiysen ModEngine2'nin ayar dosyasındaki "
-                                 "(config_eldenring.toml) yolu düzelt ya da o satırı sil.");
+                                 "(config_eldenring.toml) yolu düzelt ya da o satırı sil.", "\", but that folder does not exist, so the mod does not load. What to do: if you moved or deleted the folder, fix the path in ModEngine2's settings file (config_eldenring.toml) or delete that line."));
         }
         out.push_back(std::move(m));
     }
@@ -356,9 +357,9 @@ std::vector<ExternalMod> scan_external(const fs::path& game_dir)
             continue;
         }
         if (opti_off && m.kind == ExternalKind::Library) {
-            m.warnings.push_back("OptiScaler kapalı olduğu için bu kütüphane büyük olasılıkla hiçbir işe yaramıyor; oyun onu "
+            m.warnings.push_back(tx("OptiScaler kapalı olduğu için bu kütüphane büyük olasılıkla hiçbir işe yaramıyor; oyun onu "
                                  "kendiliğinden yüklemez. Ne yapmalısın: bir şey yapman gerekmiyor. OptiScaler'ı "
-                                 "kullanmayacaksan bu dosyayı kaldırabilirsin.");
+                                 "kullanmayacaksan bu dosyayı kaldırabilirsin.", "OptiScaler is off, so this library most likely does nothing; the game does not load it by itself. What to do: nothing is required. If you will not use OptiScaler you can remove this file."));
         }
     }
     std::stable_sort(out.begin(), out.end(), [](const ExternalMod& a, const ExternalMod& b) {

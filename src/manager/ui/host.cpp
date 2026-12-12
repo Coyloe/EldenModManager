@@ -1,4 +1,5 @@
 // Win32 + Direct3D 11 host for the ImGui UI (host.h).
+#include "lang.h"
 #include "host.h"
 #include "theme.h"
 
@@ -368,7 +369,7 @@ int run_host(HINSTANCE inst, const HostApp& app)
 
     if (!create_device(hwnd)) {
         destroy_device();
-        MessageBoxW(nullptr, L"Direct3D 11 başlatılamadı.", app.title, MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, tx(L"Direct3D 11 başlatılamadı.", L"Could not start Direct3D 11."), app.title, MB_OK | MB_ICONERROR);
         return 1;
     }
     dark_title_bar(hwnd);

@@ -1,4 +1,5 @@
 // Save layout checks and slot parsing (spec/SPEC-delta-v3.md "Save"). Layout verified on real saves, read only.
+#include "lang.h"
 #include "manager/core/save_core.h"
 
 #include <cstring>
@@ -35,7 +36,7 @@ std::wstring name_at(const std::vector<uint8_t>& b, size_t at)
 
 std::string block_name(int i)
 {
-    return i < k_slots ? "Slot " + std::to_string(i + 1) : i == 10 ? "profil verisi (USER_DATA010)" : "USER_DATA011";
+    return i < k_slots ? tx("Slot ", "Slot ") + std::to_string(i + 1) : i == 10 ? tx("profil verisi (USER_DATA010)", "profile data (USER_DATA010)") : "USER_DATA011";
 }
 
 constexpr size_t k_profile_menu_len = 0x160; // from the profile block start (its MD5)
@@ -90,15 +91,15 @@ void put_md5(std::vector<uint8_t>& bytes, int i)
 std::string validate_save(const std::vector<uint8_t>& bytes)
 {
     if (bytes.size() != k_size) {
-        return "Dosya boyutu beklenmedik (" + std::to_string(bytes.size()) + " bayt); bu bir Elden Ring kaydı değil ya da başka bir sürüm.";
+        return tx("Dosya boyutu beklenmedik (", "Unexpected file size (") + std::to_string(bytes.size()) + tx(" bayt); bu bir Elden Ring kaydı değil ya da başka bir sürüm.", " bytes); this is not an Elden Ring save, or it is from another version.");
     }
     if (memcmp(bytes.data(), "BND4", 4) != 0 || u32(bytes, 0x0C) != k_blocks) {
-        return "BND4 başlığı tanınmadı.";
+        return tx("BND4 başlığı tanınmadı.", "BND4 header not recognized.");
     }
     for (int i = 0; i < k_blocks; ++i) {
         const Block bl = block(i);
         if (md5(&bytes[bl.md5_at + 16], bl.size) != *(const Md5*)&bytes[bl.md5_at]) {
-            return block_name(i) + " MD5 tutmuyor: dosya bozuk ya da yarım yazılmış.";
+            return block_name(i) + tx(" MD5 tutmuyor: dosya bozuk ya da yarım yazılmış.", " MD5 does not match: the file is damaged or only half written.");
         }
     }
     return "";
@@ -138,7 +139,7 @@ std::vector<Slot> parse_slots(const std::vector<uint8_t>& bytes)
         s.seconds = u32(bytes, s.summary + 0x26);
         s.player = player_offset(bytes, block(i).md5_at + 16);
         if (!s.player) {
-            s.why = "Karakter verisi bulunamadı (beklenmedik oyun sürümü).";
+            s.why = tx("Karakter verisi bulunamadı (beklenmedik oyun sürümü).", "Character data not found (unexpected game version).");
             continue;
         }
         uint32_t sum = 0;
@@ -149,9 +150,9 @@ std::vector<Slot> parse_slots(const std::vector<uint8_t>& bytes)
         s.runes = u32(bytes, s.player + 0x64);
         const uint32_t level = u32(bytes, s.player + 0x60);
         if (sum - k_level_base != level || level != s.level) {
-            s.why = "Statlar ile level uyuşmuyor; yanlış yere yazmamak için salt okunur.";
+            s.why = tx("Statlar ile level uyuşmuyor; yanlış yere yazmamak için salt okunur.", "Stats and level do not match; read-only so nothing is written to the wrong place.");
         } else if (name_at(bytes, s.player + 0x94) != s.name) {
-            s.why = "Karakter adı özetle uyuşmuyor; yanlış yere yazmamak için salt okunur.";
+            s.why = tx("Karakter adı özetle uyuşmuyor; yanlış yere yazmamak için salt okunur.", "The character name does not match the summary; read-only so nothing is written to the wrong place.");
         } else {
             s.intact = true;
         }

@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "manager/core/manager_core.h"
 
 namespace mgr {
@@ -28,20 +29,20 @@ Conflicts find_conflicts(const std::vector<ModEntry>& mods)
 std::string set_file_enabled(const ModEntry& mod, const fs::path& rel, bool enabled)
 {
     if (mod.kind != ModKind::Files) {
-        return "Yalnızca dosya modlarında tek dosya kapatılabilir.";
+        return tx("Yalnızca dosya modlarında tek dosya kapatılabilir.", "Single files can only be turned off in file mods.");
     }
     const fs::path norm = rel.lexically_normal();
     if (norm.empty() || norm.is_absolute() || norm.has_root_name() || norm.has_root_directory() || *norm.begin() == L"..") {
-        return "Dosya bu modun klasöründe değil.";
+        return tx("Dosya bu modun klasöründe değil.", "The file is not in this mod's folder.");
     }
     const fs::path on = mod.path / norm;
     const fs::path off = fs::path(on.native() + L".disabled");
     // No MOVEFILE_REPLACE_EXISTING: an existing target makes the single rename fail and nothing changes.
     if (!MoveFileExW((enabled ? off : on).c_str(), (enabled ? on : off).c_str(), MOVEFILE_WRITE_THROUGH)) {
         const DWORD e = GetLastError();
-        return e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS ? "Aynı adda bir dosya zaten var; hiçbir şey değişmedi."
-             : e == ERROR_SHARING_VIOLATION || e == ERROR_ACCESS_DENIED ? "Dosya şu an kullanımda (oyun açık olabilir); hiçbir şey değişmedi."
-                                                                        : "Dosya yeniden adlandırılamadı (hata " + std::to_string(e) + ").";
+        return e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS ? tx("Aynı adda bir dosya zaten var; hiçbir şey değişmedi.", "A file with the same name already exists; nothing changed.")
+             : e == ERROR_SHARING_VIOLATION || e == ERROR_ACCESS_DENIED ? tx("Dosya şu an kullanımda (oyun açık olabilir); hiçbir şey değişmedi.", "The file is in use (the game may be running); nothing changed.")
+                                                                        : tx("Dosya yeniden adlandırılamadı (hata ", "Could not rename the file (error ") + std::to_string(e) + ").";
     }
     return "";
 }
@@ -62,8 +63,12 @@ std::vector<fs::path> disabled_files(const ModEntry& mod)
 }
 
 // Prefix -> slot, in head-to-feet order (part_slots keeps this order).
-static const std::pair<const wchar_t*, const char*> kSlots[] = { { L"hd", "Kafa" }, { L"hr", "Saç" }, { L"fc", "Yüz" },
-    { L"fg", "Yüz aksesuarı" }, { L"bd", "Göğüs" }, { L"am", "Kollar" }, { L"lg", "Bacaklar" }, { L"wp", "Silah" } };
+struct Slot {
+    const wchar_t* prefix;
+    const char *tr, *en;
+};
+static const Slot kSlots[] = { { L"hd", "Kafa", "Head" }, { L"hr", "Saç", "Hair" }, { L"fc", "Yüz", "Face" },
+    { L"fg", "Yüz aksesuarı", "Face accessory" }, { L"bd", "Göğüs", "Chest" }, { L"am", "Kollar", "Arms" }, { L"lg", "Bacaklar", "Legs" }, { L"wp", "Silah", "Weapon" } };
 
 static int slot_index(const std::wstring& name) // name is lower case: "bd_f_1251.partsbnd.dcx"
 {
@@ -71,7 +76,7 @@ static int slot_index(const std::wstring& name) // name is lower case: "bd_f_125
         return -1;
     }
     for (int i = 0; i < (int)std::size(kSlots); ++i) {
-        if (name.compare(0, 2, kSlots[i].first) == 0) {
+        if (name.compare(0, 2, kSlots[i].prefix) == 0) {
             return i;
         }
     }
@@ -115,7 +120,7 @@ std::string equipment_name(const fs::path& file)
         return known;
     }
     const bool bare = !name.starts_with(L"wp_") && _wtoi(name.c_str() + 5) == 0; // *_0000: the bare body under armour
-    return bare ? "Çıplak vücut" : "";
+    return bare ? tx("Çıplak vücut", "Bare body") : "";
 }
 
 std::string describe_part(const fs::path& file)
@@ -128,9 +133,9 @@ std::string describe_part(const fs::path& file)
     if (i < 0) {
         return "";
     }
-    std::string label = kSlots[i].second;
+    std::string label = tx(kSlots[i].tr, kSlots[i].en);
     if (!name.starts_with(L"wp_")) { // wp_a_0716: the letter is the weapon class (a = axe), not a body type
-        label += std::string("  ·  ") + (name[3] == L'm' ? "Erkek" : name[3] == L'f' ? "Kadın" : "Hepsi");
+        label += std::string("  ·  ") + (name[3] == L'm' ? tx("Erkek", "Male") : name[3] == L'f' ? tx("Kadın", "Female") : tx("Hepsi", "Both"));
     }
     const std::string known = equipment_name(file);
     return known.empty() ? label : label + "  ·  " + known;
@@ -152,7 +157,7 @@ std::string part_slots(const ModEntry& mod)
     std::string out;
     for (size_t i = 0; i < std::size(kSlots); ++i) {
         if (used[i]) {
-            out += (out.empty() ? "" : ", ") + std::string(kSlots[i].second);
+            out += (out.empty() ? "" : ", ") + std::string(tx(kSlots[i].tr, kSlots[i].en));
         }
     }
     return out;

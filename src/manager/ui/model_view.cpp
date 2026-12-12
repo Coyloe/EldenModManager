@@ -1,5 +1,6 @@
 // 3D view of a mod's armour, weapon and character models (detail panel).
 // Drawn offscreen with the manager's own D3D11 device during the ImGui frame, then shown as an image.
+#include "lang.h"
 #include "app_state.h"
 #include "model_gpu.h"
 #include "theme.h"
@@ -222,15 +223,15 @@ void draw_model_view(const mgr::ModEntry& m, float w, float h)
         dl->AddText(nullptr, 0, ImVec2(p0.x + (w - ts.x) * 0.5f, p0.y + (h - ts.y) * 0.5f), col, text, nullptr, w * 0.9f);
     };
     if (!g_view.loading.empty()) {
-        centered("Model yükleniyor…", ui::col::text2);
+        centered(tx("Model yükleniyor…", "Loading model…"), ui::col::text2);
     } else if (!g_view.error.empty()) {
         centered(g_view.error.c_str(), ui::col::orange);
     } else if (!ready) {
-        centered("3D görünüm bu ekran kartında açılamadı.", ui::col::orange);
+        centered(tx("3D görünüm bu ekran kartında açılamadı.", "The 3D view could not be opened on this graphics card."), ui::col::orange);
     }
     if (ImGui::IsItemHovered() || ImGui::IsItemActive()) { // only while it is in use: it would cover the model
         // Wrapped to the view's width and set on a dark band along its foot, so it never runs past the edge.
-        const char* hint = "Sürükle: döndür  ·  Sağ tık: kaydır  ·  Ctrl + tekerlek: yakınlaştır  ·  Çift tık: sıfırla";
+        const char* hint = tx("Sürükle: döndür  ·  Sağ tık: kaydır  ·  Ctrl + tekerlek: yakınlaştır  ·  Çift tık: sıfırla", "Drag: rotate  ·  Right-click: move  ·  Ctrl + wheel: zoom  ·  Double-click: reset");
         const float pad = r + 6, wrap = w - pad * 2;
         const ImVec2 ts = ImGui::CalcTextSize(hint, nullptr, false, wrap);
         const float top = p1.y - ts.y - 12;

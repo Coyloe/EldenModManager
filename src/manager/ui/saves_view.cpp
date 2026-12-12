@@ -1,5 +1,6 @@
 // "Kayıtlar": save backups (core: save_manager.cpp, spec/SPEC-delta-v3.md §2).
 // Left: save file picker, "Şimdi yedekle", auto-backup switch, backup list. Right: details, Geri yükle / Sil (both confirmed).
+#include "lang.h"
 #include "app_state.h"
 #include "theme.h"
 #include "unroll.h"
@@ -18,6 +19,18 @@ bool section_begin(ImGuiID id, bool open);
 void section_end();
 
 namespace {
+
+// Labels the program itself gives are stored in Turkish (old backups must keep working).
+std::string shown_label(const std::string& label)
+{
+    if (label == "editor-oncesi") {
+        return tx("editor-oncesi", "before-edit");
+    }
+    if (label == "geri-yukleme-oncesi") {
+        return tx("geri-yukleme-oncesi", "before-restore");
+    }
+    return label;
+}
 
 char g_label[64] = "";
 bool g_ask_restore = false, g_ask_delete = false;
@@ -61,14 +74,14 @@ void draw_restore_modal(const save::Backup& b, const save::SaveFile& s)
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
     if (ImGui::BeginPopupModal("restore_backup", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImGui::PushFont(ui::title_font());
-        ImGui::TextUnformatted(std::string("Bu yedek geri yüklensin mi?").c_str());
+        ImGui::TextUnformatted(std::string(tx("Bu yedek geri yüklensin mi?", "Restore this backup?")).c_str());
         ImGui::PopFont();
-        ui::text2(("Yedek: " + b.created.substr(0, 19) + (b.label.empty() ? "" : "  ·  " + b.label)).c_str());
-        ui::text2("Mevcut kayıt önce \"geri-yukleme-oncesi\" etiketiyle yedeklenir; istersen geri dönebilirsin.");
+        ui::text2((tx("Yedek: ", "Backup: ") + b.created.substr(0, 19) + (b.label.empty() ? "" : "  ·  " + shown_label(b.label))).c_str());
+        ui::text2(tx("Mevcut kayıt önce \"geri-yukleme-oncesi\" etiketiyle yedeklenir; istersen geri dönebilirsin.", "The current save is first backed up with the label \"before-restore\"; you can go back to it."));
         ImGui::Dummy(ImVec2(0, 4));
-        if (ui::primary_button("Geri yükle", !g.running)) {
+        if (ui::primary_button(tx("Geri yükle", "Restore"), !g.running)) {
             const std::string err = save::restore_backup(g.backups_root, b, s);
-            g.message = err.empty() ? "Yedek geri yüklendi." : err;
+            g.message = err.empty() ? tx("Yedek geri yüklendi.", "Backup restored.") : err;
             if (err.empty()) {
                 g_flash_dir = b.dir;
                 g_flash_t0 = ImGui::GetTime();
@@ -77,7 +90,7 @@ void draw_restore_modal(const save::Backup& b, const save::SaveFile& s)
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ui::button("Vazgeç")) {
+        if (ui::button(tx("Vazgeç", "Cancel"))) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -95,18 +108,18 @@ void draw_delete_modal(const save::Backup& b)
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
     if (ImGui::BeginPopupModal("delete_backup", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImGui::PushFont(ui::title_font());
-        ImGui::TextUnformatted(std::string("Yedek silinsin mi?").c_str());
+        ImGui::TextUnformatted(std::string(tx("Yedek silinsin mi?", "Delete the backup?")).c_str());
         ImGui::PopFont();
-        ui::text2("Geri Dönüşüm Kutusu'na taşınır. Oradan geri alınabilir.");
+        ui::text2(tx("Geri Dönüşüm Kutusu'na taşınır. Oradan geri alınabilir.", "It will move to the Recycle Bin. You can restore it from there."));
         ImGui::Dummy(ImVec2(0, 4));
-        if (ui::danger_button("Sil")) {
-            g.message = save::delete_backup(b, true) ? "Yedek Geri Dönüşüm Kutusu'na taşındı." : "Yedek silinemedi (dosya kullanımda olabilir).";
+        if (ui::danger_button(tx("Sil", "Delete"))) {
+            g.message = save::delete_backup(b, true) ? tx("Yedek Geri Dönüşüm Kutusu'na taşındı.", "Backup moved to the Recycle Bin.") : tx("Yedek silinemedi (dosya kullanımda olabilir).", "Could not delete the backup (the file may be in use).");
             g.backup_selected.clear();
             rescan_saves();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ui::button("Vazgeç")) {
+        if (ui::button(tx("Vazgeç", "Cancel"))) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -128,10 +141,10 @@ void draw_detail(float height)
         prev_dir.clear();
     }
     if (!b || !s) {
-        draw_empty_state(height, "Yedekler", "Ayrıntı ve geri yükleme için soldaki listeden bir yedek seç.",
-            { "Geri yüklemeden önce mevcut kayıt da yedeklenir",
-                "Oyun başlarken otomatik yedek alınabilir; son " + std::to_string(g.backup_keep) + " yedek saklanır",
-                "Yedekler oyunun kayıt klasörünün dışında saklanır" });
+        draw_empty_state(height, tx("Yedekler", "Backups"), tx("Ayrıntı ve geri yükleme için soldaki listeden bir yedek seç.", "Pick a backup from the list on the left to see it or restore it."),
+            { tx("Geri yüklemeden önce mevcut kayıt da yedeklenir", "The current save is backed up too before restoring"),
+                tx("Oyun başlarken otomatik yedek alınabilir; son ", "A backup can be taken automatically when the game starts; the last ") + std::to_string(g.backup_keep) + tx(" yedek saklanır", " are kept"),
+                tx("Yedekler oyunun kayıt klasörünün dışında saklanır", "Backups are kept outside the game's save folder") });
         ui::end_card();
         return;
     }
@@ -142,15 +155,15 @@ void draw_detail(float height)
     ImGui::PushFont(ui::title_font());
     ImGui::TextUnformatted(b->created.substr(0, 16).c_str());
     ImGui::PopFont();
-    ui::pill(b->automatic ? "Otomatik" : "Elle", ui::Tone::Info);
+    ui::pill(b->automatic ? tx("Otomatik", "Automatic") : tx("Elle", "Manual"), ui::Tone::Info);
     ImGui::SameLine();
-    ui::pill(b->intact ? "Sağlam" : "Bozuk", b->intact ? ui::Tone::Green : ui::Tone::Red);
+    ui::pill(b->intact ? tx("Sağlam", "Healthy") : tx("Bozuk", "Damaged"), b->intact ? ui::Tone::Green : ui::Tone::Red);
     ImGui::Separator();
     if (!b->label.empty() && !b->automatic) {
-        ui::field("Etiket", b->label);
+        ui::field(tx("Etiket", "Label"), shown_label(b->label));
     }
-    ui::field("Karakterler", b->characters.empty() ? "—" : b->characters);
-    ui::field("Klasör", u8(b->dir.native()));
+    ui::field(tx("Karakterler", "Characters"), b->characters.empty() ? "—" : b->characters);
+    ui::field(tx("Klasör", "Folder"), u8(b->dir.native()));
     const float fe = anim_ease(fade_t0, 0.0f, 0.2f);
     fx_end(fdl, fx, fe, (1.0f - fe) * 8.0f * (ImGui::GetFontSize() / 17.0f));
     ImGui::EndChild();
@@ -158,17 +171,17 @@ void draw_detail(float height)
     ImGui::PushFont(ui::small_font());
     if (g.running) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
-        ImGui::TextUnformatted("Oyun açıkken geri yükleme yapılamaz.");
+        ImGui::TextUnformatted(tx("Oyun açıkken geri yükleme yapılamaz.", "Cannot restore while the game is running."));
         ImGui::PopStyleColor();
     } else {
-        ui::text2(b->intact ? "Geri yüklemeden önce mevcut kayıt yedeklenir." : "Bozuk yedek geri yüklenemez.");
+        ui::text2(b->intact ? tx("Geri yüklemeden önce mevcut kayıt yedeklenir.", "The current save is backed up before restoring.") : tx("Bozuk yedek geri yüklenemez.", "A damaged backup cannot be restored."));
     }
     ImGui::PopFont();
-    if (ui::primary_button("Geri yükle", !g.running && b->intact)) {
+    if (ui::primary_button(tx("Geri yükle", "Restore"), !g.running && b->intact)) {
         g_ask_restore = true;
     }
     ImGui::SameLine();
-    if (ui::danger_button("Sil")) {
+    if (ui::danger_button(tx("Sil", "Delete"))) {
         g_ask_delete = true;
     }
     draw_restore_modal(*b, *s);
@@ -182,7 +195,7 @@ void draw_toolbar(const save::SaveFile& s)
     const ImGuiStyle& st = ImGui::GetStyle();
     const float gap = ImGui::GetFontSize() * 0.8f;
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, st.ItemSpacing.y));
-    const float rest = ImGui::GetFontSize() * 10.5f + ImGui::CalcTextSize("Şimdi yedekle").x + st.FramePadding.x * 2 + st.ItemSpacing.x * 2;
+    const float rest = ImGui::GetFontSize() * 10.5f + ImGui::CalcTextSize(tx("Şimdi yedekle", "Back up now")).x + st.FramePadding.x * 2 + st.ItemSpacing.x * 2;
     if (g.saves.size() > 1) {
         ImGui::SetNextItemWidth(std::max(ImGui::GetFontSize() * 7, std::min(ImGui::GetFontSize() * 22, ImGui::GetContentRegionAvail().x - rest)));
         if (ui::begin_combo("##save_file", file_label(s).c_str())) {
@@ -201,12 +214,12 @@ void draw_toolbar(const save::SaveFile& s)
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.5f);
-    ImGui::InputTextWithHint("##label", "Etiket (isteğe bağlı)", g_label, sizeof(g_label));
+    ImGui::InputTextWithHint("##label", tx("Etiket (isteğe bağlı)", "Label (optional)"), g_label, sizeof(g_label));
     ImGui::SameLine();
-    if (ui::primary_button("Şimdi yedekle")) {
+    if (ui::primary_button(tx("Şimdi yedekle", "Back up now"))) {
         save::Backup b;
         const std::string err = save::backup_save(g.backups_root, s, g_label, false, &b);
-        g.message = !err.empty() ? err : b.intact ? "Yedek alındı." : "Yedek alındı ama kayıt bozuk görünüyor (MD5 tutmuyor).";
+        g.message = !err.empty() ? err : b.intact ? tx("Yedek alındı.", "Backup created.") : tx("Yedek alındı ama kayıt bozuk görünüyor (MD5 tutmuyor).", "Backup created, but the save looks damaged (MD5 does not match).");
         g_label[0] = 0;
         g.backup_selected = b.dir;
         if (err.empty()) {
@@ -227,10 +240,10 @@ void draw_toolbar(const save::SaveFile& s)
     ImGui::SameLine(0, ImGui::GetFontSize() * 0.6f);
     ImGui::SetCursorPosY(y + (toggle_h - ImGui::GetTextLineHeight()) * 0.5f);
     const float label_y = ImGui::GetCursorPosY();
-    ImGui::TextUnformatted("Oyunu başlatırken yedek al");
+    ImGui::TextUnformatted(tx("Oyunu başlatırken yedek al", "Back up when starting the game"));
     ImGui::SameLine();
     ImGui::SetCursorPosY(label_y);
-    ui::text2(("(son " + std::to_string(g.backup_keep) + " otomatik yedek saklanır)").c_str());
+    ui::text2((tx("(son ", "(the last ") + std::to_string(g.backup_keep) + tx(" otomatik yedek saklanır)", " automatic backups are kept)")).c_str());
 }
 
 void draw_list(float width, float height)
@@ -239,9 +252,9 @@ void draw_list(float width, float height)
     const save::SaveFile* s = current_save();
     if (!s) {
         ImGui::SetCursorPosY(height * 0.38f);
-        ImGui::TextUnformatted("Kayıt bulunamadı");
+        ImGui::TextUnformatted(tx("Kayıt bulunamadı", "No save found"));
         ImGui::PushTextWrapPos(0);
-        ui::text2(("Elden Ring kayıtları burada aranır: " + u8(g.save_root.native())).c_str());
+        ui::text2((tx("Elden Ring kayıtları burada aranır: ", "Elden Ring saves are looked for here: ") + u8(g.save_root.native())).c_str());
         ImGui::PopTextWrapPos();
         ui::end_card();
         return;
@@ -250,8 +263,8 @@ void draw_list(float width, float height)
     ImGui::Spacing();
     if (g.backups.empty()) {
         ImGui::SetCursorPosY(height * 0.42f);
-        ImGui::TextUnformatted("Henüz yedek yok");
-        ui::text2("\"Şimdi yedekle\" ile kaydının bir kopyasını al.");
+        ImGui::TextUnformatted(tx("Henüz yedek yok", "No backups yet"));
+        ui::text2(tx("\"Şimdi yedekle\" ile kaydının bir kopyasını al.", "Use \"Back up now\" to keep a copy of your save."));
         ui::end_card();
         return;
     }
@@ -261,9 +274,9 @@ void draw_list(float width, float height)
         return;
     }
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Yedek", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Tür", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Otomatik    ").x * 1.2f);
-    ImGui::TableSetupColumn("Durum", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Sağlam    ").x * 1.2f);
+    ImGui::TableSetupColumn(tx("Yedek", "Backup"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tx("Tür", "Type"), ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(tx("Otomatik    ", "Automatic    ")).x * 1.2f);
+    ImGui::TableSetupColumn(tx("Durum", "Status"), ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(tx("Sağlam    ", "Healthy    ")).x * 1.2f);
     ImGui::PushFont(ui::small_font());
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::text2));
     ui::table_headers();
@@ -302,7 +315,7 @@ void draw_list(float width, float height)
         auto center = [&](float h) { ImGui::SetCursorPosY(top.y + (row_h - h) * 0.5f); };
         ImGui::SetCursorPosX(top.x);
         center(ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y * 0.3f + ui::small_font()->FontSize);
-        ImGui::TextUnformatted((b.created.substr(0, 16) + (b.label.empty() || b.automatic ? "" : "  ·  " + b.label)).c_str());
+        ImGui::TextUnformatted((b.created.substr(0, 16) + (b.label.empty() || b.automatic ? "" : "  ·  " + shown_label(b.label))).c_str());
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y * 0.7f);
         ImGui::PushFont(ui::small_font());
         if (b.characters.empty()) {
@@ -315,10 +328,10 @@ void draw_list(float width, float height)
         ImGui::TableSetColumnIndex(1);
         center(ImGui::GetFrameHeight());
         ImGui::AlignTextToFramePadding();
-        ui::text2(b.automatic ? "Otomatik" : "Elle");
+        ui::text2(b.automatic ? tx("Otomatik", "Automatic") : tx("Elle", "Manual"));
         ImGui::TableSetColumnIndex(2);
         center(ImGui::GetFrameHeight());
-        ui::pill(b.intact ? "Sağlam" : "Bozuk", b.intact ? ui::Tone::Green : ui::Tone::Red);
+        ui::pill(b.intact ? tx("Sağlam", "Healthy") : tx("Bozuk", "Damaged"), b.intact ? ui::Tone::Green : ui::Tone::Red);
         ImGui::PopID();
         fx_end(dl, fx, re, (1.0f - re) * slide);
     }
@@ -350,14 +363,14 @@ std::string auto_backup_before_launch()
     if (err.empty()) {
         save::prune_auto_backups(g.backups_root, *s, (size_t)g.backup_keep, true);
     }
-    return err.empty() ? "" : "Otomatik yedek alınamadı (" + err + "); oyun yine de başlatıldı.";
+    return err.empty() ? "" : tx("Otomatik yedek alınamadı (", "Automatic backup failed (") + err + tx("); oyun yine de başlatıldı.", "); the game was started anyway.");
 }
 
 void draw_saves(float height)
 {
     static int page = 0; // 0 Yedekler, 1 Karakterler
     const float y = ImGui::GetCursorPosY();
-    const char* pages[] = { "Yedekler", "Karakterler" };
+    const char* pages[] = { tx("Yedekler", "Backups"), tx("Karakterler", "Characters") };
     ui::segmented("saves_page", &page, pages, 2);
     height -= ImGui::GetCursorPosY() - y;
     if (page == 1 && current_save()) {

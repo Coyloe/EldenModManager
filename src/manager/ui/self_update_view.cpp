@@ -1,5 +1,6 @@
 // Manager update check: the newest release of the manager's own GitHub repository is compared with this build.
 // Only the release page is opened: replacing a running program by itself is not attempted.
+#include "lang.h"
 #include "app_state.h"
 #include "manager/core/updates.h"
 #include "settings.h"
@@ -28,7 +29,7 @@ void start_check()
         return;
     }
     g_busy = true;
-    g_status = "Kontrol ediliyor…";
+    g_status = tx("Kontrol ediliyor…", "Checking…");
     g_status_bad = false;
     g_job = std::async(std::launch::async, [repo = g.update_repo] {
         std::string err;
@@ -59,11 +60,11 @@ void self_update_poll()
         g_status = g_error;
         g_status_bad = true;
     } else if (mgr::tag_is_newer(g_seen, mgr::k_manager_version)) {
-        g_status = "Yeni sürüm var: " + g_seen + " (sende " + mgr::k_manager_version + ").";
+        g_status = tx("Yeni sürüm var: ", "New version available: ") + g_seen + tx(" (sende ", " (you have ") + mgr::k_manager_version + ").";
         g_status_bad = false;
-        g.message = "Yeni yönetici sürümü var: " + g_seen + ". Ayarlar'dan indirme sayfasını açabilirsin.";
+        g.message = tx("Yeni yönetici sürümü var: ", "New manager version available: ") + g_seen + tx(". Ayarlar'dan indirme sayfasını açabilirsin.", ". You can open the download page from Settings.");
     } else {
-        g_status = "Güncel (" + std::string(mgr::k_manager_version) + ").";
+        g_status = tx("Güncel (", "Up to date (") + std::string(mgr::k_manager_version) + ").";
         g_status_bad = false;
     }
 }
@@ -74,24 +75,24 @@ void draw_settings_self_update()
         snprintf(g_input, sizeof g_input, "%s", g.update_repo.c_str());
         g_input_loaded = true;
     }
-    begin_setting("set_self_update", "Yönetici güncellemesi",
-        "Bu programın yayınlandığı GitHub deposunu yaz (sahip/depo ya da bağlantı). Başlangıçta yeni sürüm varsa haber verilir; "
-        "kurulum otomatik yapılmaz, indirme sayfası açılır.");
+    begin_setting("set_self_update", tx("Yönetici güncellemesi", "Manager updates"),
+        tx("Bu programın yayınlandığı GitHub deposunu yaz (sahip/depo ya da bağlantı). Başlangıçta yeni sürüm varsa haber verilir; "
+        "kurulum otomatik yapılmaz, indirme sayfası açılır.", "Enter the GitHub repository this program is published in (owner/repo or a link). You are told at start-up if there is a new version; nothing installs by itself, the download page opens."));
     ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::InputTextWithHint("##update_repo", "ör. kullanici/EldenModManager", g_input, sizeof g_input);
+    ImGui::InputTextWithHint("##update_repo", tx("ör. kullanici/EldenModManager", "e.g. user/EldenModManager"), g_input, sizeof g_input);
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         g.update_repo = mgr::parse_github_repo(g_input);
         snprintf(g_input, sizeof g_input, "%s", g.update_repo.c_str());
         g_status.clear();
         save_settings();
     }
-    if (ui::button("Şimdi kontrol et", !g_busy && !g.update_repo.empty())) {
+    if (ui::button(tx("Şimdi kontrol et", "Check now"), !g_busy && !g.update_repo.empty())) {
         start_check();
     }
     const bool newer = !g_seen.empty() && mgr::tag_is_newer(g_seen, mgr::k_manager_version);
     if (newer) {
         ImGui::SameLine();
-        if (ui::primary_button("İndirme sayfasını aç")) {
+        if (ui::primary_button(tx("İndirme sayfasını aç", "Open download page"))) {
             const std::wstring url = L"https://github.com/" + std::wstring(g.update_repo.begin(), g.update_repo.end()) + L"/releases/latest";
             ShellExecuteW(g.hwnd, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
@@ -102,4 +103,9 @@ void draw_settings_self_update()
         ImGui::PopStyleColor();
     }
     ui::end_card();
+}
+
+void self_update_forget_status()
+{
+    g_status.clear();
 }

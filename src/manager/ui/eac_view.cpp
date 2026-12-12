@@ -1,5 +1,6 @@
 // Anti-cheat card switch and the "turn EAC on" confirmation (spec/SPEC-delta-v3.md §1).
 // Turning EAC on first disables active DLL mods (V2 .disabled path); if anything fails, those mods are turned back on.
+#include "lang.h"
 #include "app_state.h"
 #include "theme.h"
 
@@ -49,7 +50,7 @@ std::vector<mgr::ExternalMod> active_dll_mods()
 
 void after_eac(const std::string& err, const char* done)
 {
-    g.message = err.empty() ? done : "EAC değiştirilemedi: " + err;
+    g.message = err.empty() ? done : tx("EAC değiştirilemedi: ", "Could not change EAC: ") + err;
     g.eac = mgr::eac_state(*g.game_dir);
     g.loader = mgr::loader_state(*g.game_dir, g.bundled_version);
     rescan_external();
@@ -71,7 +72,7 @@ void turn_on()
     std::string err;
     for (const auto& m : g_mods_to_disable) {
         if (!mgr::set_external_enabled(*g.game_dir, m, false)) {
-            err = m.name + " kapatılamadı (dosya kullanımda veya izin yok).";
+            err = m.name + tx(" kapatılamadı (dosya kullanımda veya izin yok).", " could not be turned off (file in use or no permission).");
             break;
         }
         done.push_back(m.name);
@@ -82,7 +83,7 @@ void turn_on()
     if (!err.empty()) {
         restore_mods(done);
     }
-    after_eac(err, "EAC açıldı: çevrimiçi oynanabilir. Loader ve DLL modları kapalı.");
+    after_eac(err, tx("EAC açıldı: çevrimiçi oynanabilir. Loader ve DLL modları kapalı.", "EAC turned on: you can play online. The loader and DLL mods are off."));
 }
 
 } // namespace
@@ -95,7 +96,7 @@ void draw_eac_toggle()
     }
     if (on) {
         after_eac(mgr::set_eac(*g.game_dir, false, stub()),
-            "EAC kapatıldı: Steam'in Oyna düğmesi de artık EAC'siz açar. Çevrimiçi oynanmaz.");
+            tx("EAC kapatıldı: Steam'in Oyna düğmesi de artık EAC'siz açar. Çevrimiçi oynanmaz.", "EAC turned off: Steam's Play button now also starts without EAC. You cannot play online."));
     } else {
         g_mods_to_disable = active_dll_mods();
         g_ask_on = true;
@@ -112,23 +113,23 @@ void draw_eac_modal()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
     if (ImGui::BeginPopupModal("eac_on", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImGui::PushFont(ui::title_font());
-        ImGui::TextUnformatted("EAC açılsın mı?");
+        ImGui::TextUnformatted(tx("EAC açılsın mı?", "Turn EAC on?"));
         ImGui::PopFont();
-        ui::text2("Çevrimiçi oynanabilir. Elden Mod Loader kapatılır, modlar yüklenmez.");
+        ui::text2(tx("Çevrimiçi oynanabilir. Elden Mod Loader kapatılır, modlar yüklenmez.", "You can play online. Elden Mod Loader is turned off and mods do not load."));
         if (!g_mods_to_disable.empty()) {
             ImGui::Dummy(ImVec2(0, 2));
-            ui::text2("Bu DLL modları da kapatılacak (.disabled), EAC'yi kapatınca elle geri açılır:");
+            ui::text2(tx("Bu DLL modları da kapatılacak (.disabled), EAC'yi kapatınca elle geri açılır:", "These DLL mods will also be turned off (.disabled); turn them back on by hand after turning EAC off:"));
             for (const auto& m : g_mods_to_disable) {
                 ImGui::BulletText("%s", m.name.c_str());
             }
         }
         ImGui::Dummy(ImVec2(0, 4));
-        if (ui::primary_button(g_mods_to_disable.empty() ? "EAC'yi aç" : "Modları kapat ve EAC'yi aç", !g.running)) {
+        if (ui::primary_button(g_mods_to_disable.empty() ? tx("EAC'yi aç", "Turn EAC on") : tx("Modları kapat ve EAC'yi aç", "Turn mods off and EAC on"), !g.running)) {
             turn_on();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ui::button("Vazgeç")) {
+        if (ui::button(tx("Vazgeç", "Cancel"))) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();

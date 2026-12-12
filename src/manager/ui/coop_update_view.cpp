@@ -1,4 +1,5 @@
 // Seamless Co-op updates on the "Co-op" tab: the check at start, the card and the install, both off the window thread.
+#include "lang.h"
 #include "app_state.h"
 #include "manager/core/coop_update.h"
 #include "settings.h"
@@ -37,7 +38,7 @@ void start_check()
     if (g_job.valid()) {
         return;
     }
-    say("Kontrol ediliyor…");
+    say(tx("Kontrol ediliyor…", "Checking…"));
     g_job = std::async(std::launch::async, [] {
         Reply r;
         r.release = mgr::fetch_coop_release(r.error);
@@ -70,7 +71,7 @@ void start_install(bool start_after)
         const fs::path zip = fs::temp_directory_path(ec) / L"elden_coop_update.zip";
         r.error = mgr::download_coop_release(release, zip, &g_progress);
         if (r.error.empty() && mgr::is_game_running()) {
-            r.error = "Oyun açıkken güncellenemez. Oyunu kapatıp tekrar dene.";
+            r.error = tx("Oyun açıkken güncellenemez. Oyunu kapatıp tekrar dene.", "Cannot update while the game is running. Close the game and try again.");
         }
         if (r.error.empty()) {
             r.error = mgr::install_coop_zip(game, zip, release.tag, data / L"coop_backup", &g_progress);
@@ -108,16 +109,16 @@ void draw_progress()
         const double total = g_latest ? (double)g_latest->size : 0;
         done = total > 0 ? (float)(bytes / total) : 0;
         if (!bytes) {
-            snprintf(text, sizeof text, "GitHub'a bağlanılıyor…");
+            snprintf(text, sizeof text, tx("GitHub'a bağlanılıyor…", "Connecting to GitHub…"));
         } else {
-            snprintf(text, sizeof text, "İndiriliyor  %%%d  ·  %.1f / %.1f MB  ·  %.0f KB/sn", (int)(done * 100), bytes / 1048576.0,
+            snprintf(text, sizeof text, tx("İndiriliyor  %%%d  ·  %.1f / %.1f MB  ·  %.0f KB/sn", "Downloading  %d%%  ·  %.1f / %.1f MB  ·  %.0f KB/s"), (int)(done * 100), bytes / 1048576.0,
                 total / 1048576.0, g_speed / 1024.0);
         }
     } else {
-        static const char* const steps[] = { "dosyalar çıkarılıyor", "eski sürüm yedekleniyor", "yeni sürüm kopyalanıyor" };
+        const char* const steps[] = { tx("dosyalar çıkarılıyor", "extracting files"), tx("eski sürüm yedekleniyor", "backing up the old version"), tx("yeni sürüm kopyalanıyor", "copying the new version") };
         const int step = std::clamp(stage - mgr::CoopProgress::Unpack, 0, 2);
         done = (step + 0.5f) / 3.0f; // the steps have no inner measure: each counts as a third
-        snprintf(text, sizeof text, "Mod kuruluyor: %s  %%%d", steps[step], (int)(done * 100));
+        snprintf(text, sizeof text, tx("Mod kuruluyor: %s  %%%d", "Installing the mod: %s  %d%%"), steps[step], (int)(done * 100));
     }
     ImGui::TextUnformatted(text);
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ui::col::accent);
@@ -158,8 +159,8 @@ void coop_update_poll()
     if (r.installed) {
         coop_reload();
         if (r.error.empty()) {
-            say("Güncellendi: " + g_have.tag + ". Şifren ve ayarların korundu.");
-            g.message = "Seamless Co-op güncellendi: " + g_have.tag + ".";
+            say(tx("Güncellendi: ", "Updated: ") + g_have.tag + tx(". Şifren ve ayarların korundu.", ". Your password and settings were kept."));
+            g.message = tx("Seamless Co-op güncellendi: ", "Seamless Co-op updated: ") + g_have.tag + ".";
             if (g_start_after) {
                 launch_coop_clicked();
             }
@@ -172,20 +173,20 @@ void coop_update_poll()
     } else {
         g_latest = r.release;
         if (coop_has_update()) {
-            say("Yeni sürüm var: " + g_latest->tag + ". Arkadaşlarınla aynı sürümde olmalısınız.");
-            g.message = "Seamless Co-op güncellemesi var: " + g_latest->tag + ". Co-op sekmesinden kurabilirsin.";
+            say(tx("Yeni sürüm var: ", "New version available: ") + g_latest->tag + tx(". Arkadaşlarınla aynı sürümde olmalısınız.", ". You and your friends need the same version."));
+            g.message = tx("Seamless Co-op güncellemesi var: ", "Seamless Co-op update available: ") + g_latest->tag + tx(". Co-op sekmesinden kurabilirsin.", ". You can install it from the Co-op tab.");
         } else {
-            say("Güncel.");
+            say(tx("Güncel.", "Up to date."));
         }
     }
 }
 
 void draw_coop_update_card()
 {
-    begin_setting("coop_update", "Co-op güncellemesi",
-        "Yapımcının GitHub sayfasından kontrol edilir. Şifren ve ayarların korunur, eski sürümün bir kopyası saklanır.");
-    const std::string have = !g_have.tag.empty() ? g_have.tag : date_text(g_have.dll_time) + " tarihli sürüm";
-    ImGui::TextUnformatted(("Kurulu: " + have + (g_latest ? "     Son sürüm: " + g_latest->tag : "")).c_str());
+    begin_setting("coop_update", tx("Co-op güncellemesi", "Co-op update"),
+        tx("Yapımcının GitHub sayfasından kontrol edilir. Şifren ve ayarların korunur, eski sürümün bir kopyası saklanır.", "Checked on the author's GitHub page. Your password and settings are kept, and a copy of the old version is saved."));
+    const std::string have = !g_have.tag.empty() ? g_have.tag : tx("", "version from ") + date_text(g_have.dll_time) + tx(" tarihli sürüm", "");
+    ImGui::TextUnformatted((tx("Kurulu: ", "Installed: ") + have + (g_latest ? tx("     Son sürüm: ", "     Latest: ") + g_latest->tag : "")).c_str());
     if (!g_status.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, g_status_bad ? ui::col::red : coop_has_update() ? ui::col::accent : ui::col::text2);
         ImGui::TextWrapped("%s", g_status.c_str());
@@ -197,25 +198,25 @@ void draw_coop_update_card()
     const bool idle = !g_job.valid();
     const bool can_install = idle && !g.running && !launch_waiting();
     if (coop_has_update()) {
-        if (ui::primary_button("Güncelle ve co-op ile başlat", can_install)) {
+        if (ui::primary_button(tx("Güncelle ve co-op ile başlat", "Update and start with co-op"), can_install)) {
             start_install(true);
         }
         ImGui::SameLine();
-        if (ui::button("Sadece güncelle", can_install)) {
+        if (ui::button(tx("Sadece güncelle", "Update only"), can_install)) {
             start_install(false);
         }
         ImGui::SameLine();
     } else if (g_latest) {
-        if (ui::button("Yeniden indir ve kur", can_install)) {
+        if (ui::button(tx("Yeniden indir ve kur", "Download and reinstall"), can_install)) {
             start_install(false);
         }
         ImGui::SameLine();
     }
-    if (ui::button("Şimdi kontrol et", idle)) {
+    if (ui::button(tx("Şimdi kontrol et", "Check now"), idle)) {
         start_check();
     }
     if (g.running) {
-        ui::text2("Güncellemek için önce oyunu kapat.");
+        ui::text2(tx("Güncellemek için önce oyunu kapat.", "Close the game first to update."));
     }
     const float y = ImGui::GetCursorPosY();
     if (ui::toggle("coop_check", g.coop_check)) {
@@ -224,6 +225,11 @@ void draw_coop_update_card()
     }
     ImGui::SameLine();
     ImGui::SetCursorPosY(y + (ImGui::GetFrameHeight() * 0.82f - ImGui::GetTextLineHeight()) * 0.5f);
-    ImGui::TextUnformatted("Program açılınca güncelleme ara");
+    ImGui::TextUnformatted(tx("Program açılınca güncelleme ara", "Check for updates when the program opens"));
     ui::end_card();
+}
+
+void coop_update_forget_status()
+{
+    g_status.clear();
 }

@@ -16,7 +16,7 @@ BEGIN
     BEGIN
         BLOCK "041F04B0"
         BEGIN
-            VALUE "FileDescription", "Elden Mod Manager Kurulumu"
+            VALUE "FileDescription", "Elden Mod Manager Setup"
             VALUE "ProductName", "Elden Mod Manager"
             VALUE "FileVersion", LOADER_VERSION_STR
             VALUE "ProductVersion", LOADER_VERSION_STR

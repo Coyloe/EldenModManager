@@ -1,4 +1,5 @@
 // "Ayarlar" > "Profiller": save the switched-on mods under a name, bring them back, and move them between computers.
+#include "lang.h"
 #include "app_state.h"
 #include "manager/core/profiles.h"
 #include "mod_dialogs.h" // save_library
@@ -32,7 +33,7 @@ fs::path store_file()
 bool commit(mgr::Profiles next)
 {
     if (!mgr::save_profiles(next, store_file())) {
-        g.message = "Profiller kaydedilemedi.";
+        g.message = tx("Profiller kaydedilemedi.", "Could not save the profiles.");
         return false;
     }
     g_profiles = std::move(next);
@@ -58,11 +59,11 @@ fs::path pick_file(bool save, const wchar_t* title)
         return out;
     }
     dlg->SetTitle(title);
-    const COMDLG_FILTERSPEC filter[] = { { L"Profil dosyası (.txt)", L"*.txt" } };
+    const COMDLG_FILTERSPEC filter[] = { { tx(L"Profil dosyası (.txt)", L"Profile file (.txt)"), L"*.txt" } };
     dlg->SetFileTypes(1, filter);
     dlg->SetDefaultExtension(L"txt");
     if (save) {
-        dlg->SetFileName(L"Elden Ring profilleri.txt");
+        dlg->SetFileName(tx(L"Elden Ring profilleri.txt", L"Elden Ring profiles.txt"));
     }
     IShellItem* item = nullptr;
     if (SUCCEEDED(dlg->Show(g.hwnd)) && SUCCEEDED(dlg->GetResult(&item))) {
@@ -79,17 +80,17 @@ fs::path pick_file(bool save, const wchar_t* title)
 
 void export_to_file()
 {
-    const fs::path file = pick_file(true, L"Profilleri dışa aktar");
+    const fs::path file = pick_file(true, tx(L"Profilleri dışa aktar", L"Export profiles"));
     if (file.empty()) {
         return;
     }
-    g.message = mgr::export_profiles(*g_profiles, g.library, file) ? "Profiller, favoriler ve klasörler dışa aktarıldı."
-                                                                     : "Dosya yazılamadı.";
+    g.message = mgr::export_profiles(*g_profiles, g.library, file) ? tx("Profiller, favoriler ve klasörler dışa aktarıldı.", "Profiles, favorites and folders exported.")
+                                                                     : tx("Dosya yazılamadı.", "Could not write the file.");
 }
 
 void import_from_file()
 {
-    const fs::path file = pick_file(false, L"Profil dosyasını içe aktar");
+    const fs::path file = pick_file(false, tx(L"Profil dosyasını içe aktar", L"Import profile file"));
     if (file.empty()) {
         return;
     }
@@ -104,9 +105,9 @@ void import_from_file()
         return;
     }
     g.library = std::move(library);
-    g.message = std::to_string(r.added) + " profil eklendi, favoriler ve klasörler birleştirildi.";
+    g.message = std::to_string(r.added) + tx_n((size_t)r.added, " profil eklendi, favoriler ve klasörler birleştirildi.", " profile added, favorites and folders merged.", " profiles added, favorites and folders merged.");
     if (r.renamed) {
-        g.message += " Adı kullanılan " + std::to_string(r.renamed) + " profil numaralandırıldı.";
+        g.message += tx(" Adı kullanılan ", " Profiles renumbered because the name was taken: ") + std::to_string(r.renamed) + tx(" profil numaralandırıldı.", " .");
     }
     save_library(); // replaces the message if it fails
 }
@@ -126,7 +127,7 @@ std::string name_list(const std::vector<std::string>& names)
         out += (i ? ", " : "") + names[i];
     }
     if (names.size() > shown) {
-        out += " ve " + std::to_string(names.size() - shown) + " mod daha";
+        out += tx(" ve ", " and ") + std::to_string(names.size() - shown) + tx_n(names.size() - shown, " mod daha", " more mod", " more mods");
     }
     return out;
 }
@@ -134,20 +135,20 @@ std::string name_list(const std::vector<std::string>& names)
 void draw_apply_text(const mgr::Profile& p)
 {
     const mgr::ProfilePlan plan = mgr::plan_profile(p, g.mods);
-    ImGui::TextUnformatted((std::to_string(plan.turn_on.size()) + " mod açılacak, " + std::to_string(plan.turn_off.size()) + " mod kapatılacak.").c_str());
+    ImGui::TextUnformatted((std::to_string(plan.turn_on.size()) + tx_n(plan.turn_on.size(), " mod açılacak, ", " mod will be turned on, ", " mods will be turned on, ") + std::to_string(plan.turn_off.size()) + tx_n(plan.turn_off.size(), " mod kapatılacak.", " mod will be turned off.", " mods will be turned off.")).c_str());
     if (plan.reorder) {
-        ImGui::TextUnformatted("Modların öncelik sırası da profildeki gibi olacak.");
+        ImGui::TextUnformatted(tx("Modların öncelik sırası da profildeki gibi olacak.", "Mod priority will also match the profile."));
     }
     if (!plan.missing.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
-        ImGui::TextUnformatted(("Artık kurulu olmadığı için atlanacak: " + name_list(plan.missing)).c_str());
+        ImGui::TextUnformatted((tx("Artık kurulu olmadığı için atlanacak: ", "Skipped because no longer installed: ") + name_list(plan.missing)).c_str());
         ImGui::PopStyleColor();
     }
     if (!plan.newer.empty()) {
-        ui::text2(("Profil kaydedildikten sonra kurulan modlar kapalı olacak: " + name_list(plan.newer)).c_str());
+        ui::text2((tx("Profil kaydedildikten sonra kurulan modlar kapalı olacak: ", "Mods installed after the profile was saved will be off: ") + name_list(plan.newer)).c_str());
     }
     if (g.running) {
-        red_text("Oyun açıkken profil uygulanamaz.");
+        red_text(tx("Oyun açıkken profil uygulanamaz.", "Profiles cannot be applied while the game is running."));
     }
 }
 
@@ -158,11 +159,11 @@ std::string carry_out(size_t i)
     switch (g_dialog.what) {
     case Confirm::Apply: {
         if (mgr::is_game_running()) {
-            return "Oyun açıkken profil uygulanamaz.";
+            return tx("Oyun açıkken profil uygulanamaz.", "Profiles cannot be applied while the game is running.");
         }
         const std::string error = mgr::apply_profile(*g.game_dir, next[i]);
         rescan_mods();
-        g.message = error.empty() ? "\"" + next[i].name + "\" profili uygulandı." : error;
+        g.message = error.empty() ? "\"" + next[i].name + tx("\" profili uygulandı.", "\" profile applied.") : error;
         return {};
     }
     case Confirm::Update:
@@ -178,7 +179,7 @@ std::string carry_out(size_t i)
         next.erase(next.begin() + i);
         break;
     }
-    return commit(std::move(next)) ? "" : "Profiller kaydedilemedi.";
+    return commit(std::move(next)) ? "" : tx("Profiller kaydedilemedi.", "Could not save the profiles.");
 }
 
 void draw_dialog()
@@ -200,28 +201,29 @@ void draw_dialog()
             return;
         }
         const size_t i = it - g_profiles->begin();
-        const std::string quoted = "\"" + d.profile + "\"";
+        const std::string verb = !lang::english ? "" : d.what == Confirm::Apply ? "Apply " : d.what == Confirm::Update ? "Update " : "Delete ";
+        const std::string quoted = verb + "\"" + d.profile + "\"";
         bool ok = false;
         if (d.what == Confirm::Rename) {
-            ui::title(std::string("Profili yeniden adlandır"), w);
+            ui::title(std::string(tx("Profili yeniden adlandır", "Rename profile")), w);
             if (ImGui::IsWindowAppearing()) {
                 ImGui::SetKeyboardFocusHere();
             }
             ImGui::SetNextItemWidth(w);
-            ok = ImGui::InputTextWithHint("##name", "Profil adı", d.text, sizeof(d.text), ImGuiInputTextFlags_EnterReturnsTrue);
+            ok = ImGui::InputTextWithHint("##name", tx("Profil adı", "Profile name"), d.text, sizeof(d.text), ImGuiInputTextFlags_EnterReturnsTrue);
         } else {
-            ui::title(quoted + (d.what == Confirm::Apply ? " profili uygulansın mı?"
-                                   : d.what == Confirm::Update ? " profili güncellensin mi?"
-                                                               : " profili silinsin mi?"),
+            ui::title(quoted + (d.what == Confirm::Apply ? tx(" profili uygulansın mı?", " \"?")
+                                   : d.what == Confirm::Update ? tx(" profili güncellensin mi?", " \"?")
+                                                               : tx(" profili silinsin mi?", " \"?")),
                 w);
         }
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
         if (d.what == Confirm::Apply) {
             draw_apply_text(*it);
         } else if (d.what == Confirm::Update) {
-            ui::text2("Profilde kayıtlı modlar ve sıraları, şu anki durumla değiştirilir.");
+            ui::text2(tx("Profilde kayıtlı modlar ve sıraları, şu anki durumla değiştirilir.", "The mods and order saved in the profile are replaced with the current ones."));
         } else if (d.what == Confirm::Delete) {
-            ui::text2("Yalnızca profil silinir; modlar olduğu gibi kalır.");
+            ui::text2(tx("Yalnızca profil silinir; modlar olduğu gibi kalır.", "Only the profile is deleted; the mods stay as they are."));
         }
         if (!d.error.empty()) {
             red_text(d.error);
@@ -229,13 +231,13 @@ void draw_dialog()
         ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0, 4));
         switch (d.what) {
-        case Confirm::Apply: ok = ui::primary_button("Uygula", !g.running); break;
-        case Confirm::Update: ok = ui::primary_button("Güncelle"); break;
-        case Confirm::Rename: ok = ui::primary_button("Kaydet") || ok; break;
-        case Confirm::Delete: ok = ui::danger_button("Sil"); break;
+        case Confirm::Apply: ok = ui::primary_button(tx("Uygula", "Apply"), !g.running); break;
+        case Confirm::Update: ok = ui::primary_button(tx("Güncelle", "Update")); break;
+        case Confirm::Rename: ok = ui::primary_button(tx("Kaydet", "Save")) || ok; break;
+        case Confirm::Delete: ok = ui::danger_button(tx("Sil", "Delete")); break;
         }
         ImGui::SameLine();
-        const bool cancel = ui::button("Vazgeç") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+        const bool cancel = ui::button(tx("Vazgeç", "Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape);
         if (ok) {
             d.error = carry_out(i); // may replace the list: it is not used after this
         }
@@ -251,16 +253,16 @@ void draw_new_profile()
 {
     static char name[256];
     static std::string error;
-    begin_setting("profile_new", "Şu anki durumu profil olarak kaydet", "Hangi modların açık olduğunu ve öncelik sıralarını bir ad altında saklar.");
+    begin_setting("profile_new", tx("Şu anki durumu profil olarak kaydet", "Save the current setup as a profile"), tx("Hangi modların açık olduğunu ve öncelik sıralarını bir ad altında saklar.", "Stores which mods are on and their priority order under a name."));
     ImGui::SetNextItemWidth(std::min(ImGui::GetFontSize() * 20, ImGui::GetContentRegionAvail().x));
-    const bool entered = ImGui::InputTextWithHint("##profile_name", "Profil adı", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool entered = ImGui::InputTextWithHint("##profile_name", tx("Profil adı", "Profile name"), name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine();
-    if (ui::primary_button("Kaydet") || entered) {
+    if (ui::primary_button(tx("Kaydet", "Save")) || entered) {
         rescan_mods();
         mgr::Profiles next = *g_profiles;
         error = mgr::add_profile(next, name, g.mods);
         if (error.empty() && commit(std::move(next))) {
-            g.message = "Profil kaydedildi.";
+            g.message = tx("Profil kaydedildi.", "Profile saved.");
             name[0] = '\0';
         }
     }
@@ -284,9 +286,9 @@ void draw_settings_profiles()
         g_profiles = mgr::load_profiles(store_file());
     }
     if (!g_profiles) { // never write over a file that could not be read
-        begin_setting("profile_broken", "Profiller okunamadı", "Dosya bozuk görünüyor. Üzerine yazılmaması için profiller kapatıldı:");
+        begin_setting("profile_broken", tx("Profiller okunamadı", "Could not read the profiles"), tx("Dosya bozuk görünüyor. Üzerine yazılmaması için profiller kapatıldı:", "The file looks damaged. Profiles are turned off so it is not overwritten:"));
         ui::text2_clipped(u8(store_file().native()), ImGui::GetContentRegionAvail().x);
-        if (ui::button("Yeniden dene")) {
+        if (ui::button(tx("Yeniden dene", "Try again"))) {
             g_loaded = false;
         }
         ui::end_card();
@@ -300,36 +302,36 @@ void draw_settings_profiles()
         const auto on = std::count_if(p.mods.begin(), p.mods.end(), [](const mgr::ProfileMod& m) { return m.enabled; });
         const std::string id = "profile_item_" + std::to_string(i);
         ImGui::PushID(id.c_str());
-        begin_setting(id.c_str(), p.name.c_str(), (std::to_string(on) + " mod açık").c_str());
+        begin_setting(id.c_str(), p.name.c_str(), (std::to_string(on) + tx_n((size_t)on, " mod açık", " mod on", " mods on")).c_str());
         if (mgr::profile_matches(p, g.mods)) {
-            ui::pill("Şu anki durum", ui::Tone::Green);
+            ui::pill(tx("Şu anki durum", "Current setup"), ui::Tone::Green);
         }
-        if (ui::primary_button("Uygula", !g.running)) {
+        if (ui::primary_button(tx("Uygula", "Apply"), !g.running)) {
             ask(Confirm::Apply, p.name);
         }
         ImGui::SameLine();
-        if (ui::button("Güncelle")) {
+        if (ui::button(tx("Güncelle", "Update"))) {
             ask(Confirm::Update, p.name);
         }
         ImGui::SameLine();
-        if (ui::button("Yeniden adlandır")) {
+        if (ui::button(tx("Yeniden adlandır", "Rename"))) {
             ask(Confirm::Rename, p.name);
         }
         ImGui::SameLine();
-        if (ui::danger_button("Sil")) {
+        if (ui::danger_button(tx("Sil", "Delete"))) {
             ask(Confirm::Delete, p.name);
         }
         ui::end_card();
         ImGui::PopID();
     }
 
-    begin_setting("profile_file", "Dışa ve içe aktar",
-        "Profilleri, favorileri ve klasörleri tek bir metin dosyasında taşır. İçe aktarmak var olanları silmez.");
-    if (ui::button("Dışa aktar")) {
+    begin_setting("profile_file", tx("Dışa ve içe aktar", "Export and import"),
+        tx("Profilleri, favorileri ve klasörleri tek bir metin dosyasında taşır. İçe aktarmak var olanları silmez.", "Moves profiles, favorites and folders in a single text file. Importing does not delete what you have."));
+    if (ui::button(tx("Dışa aktar", "Export"))) {
         export_to_file();
     }
     ImGui::SameLine();
-    if (ui::button("İçe aktar")) {
+    if (ui::button(tx("İçe aktar", "Import"))) {
         import_from_file();
     }
     ui::end_card();

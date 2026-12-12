@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "manager/core/profiles.h"
 
 #include <algorithm>
@@ -59,13 +60,13 @@ size_t find_profile(const Profiles& profiles, const std::string& name)
 std::string name_error(const Profiles& profiles, const std::string& name, size_t skip)
 {
     if (name.empty()) {
-        return "Profil adı boş olamaz.";
+        return tx("Profil adı boş olamaz.", "The profile name cannot be empty.");
     }
     if (has_control_chars(name)) {
-        return "Profil adında geçersiz karakter var.";
+        return tx("Profil adında geçersiz karakter var.", "The profile name has an invalid character.");
     }
     const size_t i = find_profile(profiles, name);
-    return i != profiles.size() && i != skip ? "Bu adda bir profil zaten var." : "";
+    return i != profiles.size() && i != skip ? tx("Bu adda bir profil zaten var.", "A profile with this name already exists.") : "";
 }
 
 struct Contents {
@@ -326,7 +327,7 @@ std::string add_profile(Profiles& profiles, const std::string& name, const std::
 std::string rename_profile(Profiles& profiles, size_t index, const std::string& name)
 {
     if (index >= profiles.size()) {
-        return "Profil bulunamadı.";
+        return tx("Profil bulunamadı.", "Profile not found.");
     }
     const std::string n = trimmed(name);
     std::string error = name_error(profiles, n, index);
@@ -381,7 +382,7 @@ std::string apply_profile(const fs::path& game_dir, const Profile& profile)
     const bool existed = fs::exists(config, ec);
     // An existing config that cannot be read would be rewritten from nothing.
     if (ec || (existed && !std::ifstream(config, std::ios::binary))) {
-        return "Mod ayar dosyası okunamadı; hiçbir şey değiştirilmedi.";
+        return tx("Mod ayar dosyası okunamadı; hiçbir şey değiştirilmedi.", "Could not read the mod settings file; nothing was changed.");
     }
     const std::string before = existed ? read_bytes(config) : std::string();
 
@@ -396,12 +397,12 @@ std::string apply_profile(const fs::path& game_dir, const Profile& profile)
     ok = ok && reorder(game_dir, profile, ModKind::Dll) && reorder(game_dir, profile, ModKind::Files);
     std::string error;
     if (!ok) {
-        error = "Profil uygulanamadı (dosya kilitli veya yazma izni yok).";
+        error = tx("Profil uygulanamadı (dosya kilitli veya yazma izni yok).", "Could not apply the profile (file locked or no write permission).");
     } else {
         // Trust the result, not the return values: two mods sharing a name share one on / off line, for one.
         const ProfilePlan left = plan_profile(profile, scan(game_dir));
         if (!left.turn_on.empty() || !left.turn_off.empty() || left.reorder) {
-            error = "Profil uygulanamadı: bazı modların durumu veya sırası ayarlanamıyor (aynı adlı iki mod olabilir).";
+            error = tx("Profil uygulanamadı: bazı modların durumu veya sırası ayarlanamıyor (aynı adlı iki mod olabilir).", "Could not apply the profile: the state or order of some mods cannot be set (two mods may share a name).");
         }
     }
     if (error.empty()) {
@@ -415,7 +416,7 @@ std::string apply_profile(const fs::path& game_dir, const Profile& profile)
     } else if (read_bytes(config) != before) {
         restored = write_file(config, before);
     }
-    return error + (restored ? " Hiçbir şey değiştirilmedi." : " Eski ayarlar geri yüklenemedi; mod listeni kontrol et.");
+    return error + (restored ? tx(" Hiçbir şey değiştirilmedi.", " Nothing was changed.") : tx(" Eski ayarlar geri yüklenemedi; mod listeni kontrol et.", " The old settings could not be restored; check your mod list."));
 }
 
 bool export_profiles(const Profiles& profiles, const Library& library, const fs::path& file)
@@ -437,7 +438,7 @@ ImportResult import_profiles(const fs::path& file, Profiles& profiles, Library& 
 {
     const auto in = read_contents(file);
     if (!in) {
-        return { "Bu dosya okunamadı: bir profil dosyası değil ya da bozuk. Hiçbir şey değiştirilmedi." };
+        return { tx("Bu dosya okunamadı: bir profil dosyası değil ya da bozuk. Hiçbir şey değiştirilmedi.", "Could not read this file: it is not a profile file or it is damaged. Nothing was changed.") };
     }
     ImportResult result;
     for (const Profile& p : in->profiles) {

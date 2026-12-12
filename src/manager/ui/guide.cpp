@@ -1,5 +1,6 @@
 // First-run guide: three steps (game folder, loader, first mod) with a button for each. It opens by itself only while a
 // step is still open and the user has not dismissed it; Ayarlar can bring it back.
+#include "lang.h"
 #include "app_state.h"
 #include "theme.h"
 
@@ -66,17 +67,17 @@ void draw_guide()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(30 * u, 26 * u));
     if (ImGui::BeginPopupModal("guide", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         const Step steps[] = {
-            { "Oyun klasörünü seç", "Elden Ring'in eldenring.exe dosyasının bulunduğu Game klasörü.", "Klasör seç", game, true },
-            { "Loader'ı kur", "Modları oyuna yükleyen küçük dosya. Tek tıkla kurulur, istediğin zaman kaldırılır.", "Loader'ı kur", loader,
+            { tx("Oyun klasörünü seç", "Choose the game folder"), tx("Elden Ring'in eldenring.exe dosyasının bulunduğu Game klasörü.", "The Game folder that contains Elden Ring's eldenring.exe."), tx("Klasör seç", "Choose folder"), game, true },
+            { tx("Loader'ı kur", "Install the loader"), tx("Modları oyuna yükleyen küçük dosya. Tek tıkla kurulur, istediğin zaman kaldırılır.", "A small file that loads mods into the game. Installs in one click and can be removed any time."), tx("Loader'ı kur", "Install loader"), loader,
                 game && !loader && g.bundled_version && g.eac.state != mgr::EacState::On && !g.running },
-            { "İlk modunu ekle", ".dll, .zip, .7z, .rar ya da bir mod klasörü. Dosyayı pencereye sürükleyip de bırakabilirsin.", "Mod ekle", mods,
+            { tx("İlk modunu ekle", "Add your first mod"), tx(".dll, .zip, .7z, .rar ya da bir mod klasörü. Dosyayı pencereye sürükleyip de bırakabilirsin.", "A .dll, .zip, .7z, .rar or a mod folder. You can also drag the file onto the window."), tx("Mod ekle", "Add mod"), mods,
                 game && !g.running },
         };
         ImGui::PushFont(ui::title_font());
-        ImGui::TextUnformatted("Elden Mod Manager'a hoş geldin");
+        ImGui::TextUnformatted(tx("Elden Mod Manager'a hoş geldin", "Welcome to Elden Mod Manager"));
         ImGui::PopFont();
         ImGui::Dummy(ImVec2(0, 2 * u));
-        ui::text2("Başlamak için üç adım var.");
+        ui::text2(tx("Başlamak için üç adım var.", "Three steps to get started."));
         ImGui::Dummy(ImVec2(0, 14 * u));
         int active = -1;
         for (int i = 0; i < 3; ++i) {
@@ -111,7 +112,7 @@ void draw_guide()
                     } else if (i == 1) {
                         loader_action_clicked();
                     } else {
-                        install_paths(pick_paths(false, L"Kurulacak modu seç"));
+                        install_paths(pick_paths(false, tx(L"Kurulacak modu seç", L"Choose the mod to install")));
                     }
                 }
             }
@@ -120,22 +121,22 @@ void draw_guide()
         ImGui::Dummy(ImVec2(0, 6 * u));
         if (active < 0) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::green));
-            ImGui::TextUnformatted("Hazırsın. Modu açıp kapatmak için listedeki anahtarı kullan, sonra Oyunu Başlat'a bas.");
+            ImGui::TextUnformatted(tx("Hazırsın. Modu açıp kapatmak için listedeki anahtarı kullan, sonra Oyunu Başlat'a bas.", "You are ready. Use the switch in the list to turn a mod on or off, then press Start Game."));
             ImGui::PopStyleColor();
             ImGui::Dummy(ImVec2(0, 8 * u));
-            if (ui::primary_button("Başla")) {
+            if (ui::primary_button(tx("Başla", "Begin"))) {
                 g.guide_done = true;
                 save_settings();
                 g_open = false;
                 ImGui::CloseCurrentPopup();
             }
         } else {
-            if (ui::button("Sonra göster")) {
+            if (ui::button(tx("Sonra göster", "Show later"))) {
                 g_open = false;
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if (ui::button("Bir daha gösterme")) {
+            if (ui::button(tx("Bir daha gösterme", "Do not show again"))) {
                 g.guide_done = true;
                 save_settings();
                 g_open = false;

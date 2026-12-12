@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "manager/core/updates.h"
 
 #include <algorithm>
@@ -193,12 +194,12 @@ std::string fetch_latest_tag(const std::string& repo, std::string& error)
 {
     error.clear();
     if (parse_github_repo(repo) != repo) {
-        error = "Geçersiz GitHub bağlantısı.";
+        error = tx("Geçersiz GitHub bağlantısı.", "Invalid GitHub link.");
         return "";
     }
     HINTERNET ses = WinHttpOpen(L"EldenModManager", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     if (!ses) {
-        error = "İnternet bağlantısı kurulamadı.";
+        error = tx("İnternet bağlantısı kurulamadı.", "Could not connect to the internet.");
         return "";
     }
     WinHttpSetTimeouts(ses, 6000, 6000, 8000, 8000);
@@ -212,16 +213,16 @@ std::string fetch_latest_tag(const std::string& repo, std::string& error)
     bool sent = req && WinHttpSendRequest(req, L"Accept: application/vnd.github+json\r\n", (DWORD)-1L, nullptr, 0, 0, 0)
         && WinHttpReceiveResponse(req, nullptr);
     if (!sent) {
-        error = "GitHub'a ulaşılamadı. İnternet bağlantını kontrol et.";
+        error = tx("GitHub'a ulaşılamadı. İnternet bağlantını kontrol et.", "Could not reach GitHub. Check your internet connection.");
     } else {
         DWORD status = 0, len = sizeof(status);
         WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &len, nullptr);
         if (status == 404) {
-            error = "Bu depoda yayınlanmış bir sürüm (release) yok.";
+            error = tx("Bu depoda yayınlanmış bir sürüm (release) yok.", "This repository has no published release.");
         } else if (status == 403 || status == 429) {
-            error = "GitHub istek sınırına ulaşıldı. Biraz sonra tekrar dene.";
+            error = tx("GitHub istek sınırına ulaşıldı. Biraz sonra tekrar dene.", "GitHub request limit reached. Try again in a while.");
         } else if (status != 200) {
-            error = "GitHub beklenmeyen bir yanıt verdi (" + std::to_string(status) + ").";
+            error = tx("GitHub beklenmeyen bir yanıt verdi (", "GitHub gave an unexpected answer (") + std::to_string(status) + ").";
         } else {
             std::string body;
             for (DWORD n = 0; body.size() < (256u << 10) && WinHttpQueryDataAvailable(req, &n) && n;) {
@@ -234,7 +235,7 @@ std::string fetch_latest_tag(const std::string& repo, std::string& error)
             }
             result = parse_latest_tag(body);
             if (result.empty()) {
-                error = "Sürüm bilgisi okunamadı.";
+                error = tx("Sürüm bilgisi okunamadı.", "Could not read the version information.");
             }
         }
     }

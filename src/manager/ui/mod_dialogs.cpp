@@ -1,4 +1,5 @@
 // "Modlarım" popups: rename a mod, new / rename / delete a folder, delete a mod. Also the saves they share with the list.
+#include "lang.h"
 #include "mod_dialogs.h"
 #include "settings.h"
 #include "manager/core/profiles.h"
@@ -29,7 +30,7 @@ std::string carry_out()
     switch (d.ask) {
     case Ask::RenameMod: {
         if (g.running) {
-            return "Oyun açıkken değişiklik yapılamaz.";
+            return tx("Oyun açıkken değişiklik yapılamaz.", "Changes are not possible while the game is running.");
         }
         release_preview();
         const std::string name = d.text;
@@ -45,7 +46,7 @@ std::string carry_out()
             const bool saved = mgr::save_profiles(*profiles, store);
             reload_profiles();
             if (!saved) {
-                g.message = "Profiller güncellenemedi: yeniden adlandırılan mod için profilde \"Güncelle\"ye bas.";
+                g.message = tx("Profiller güncellenemedi: yeniden adlandırılan mod için profilde \"Güncelle\"ye bas.", "Could not update the profiles: press \"Update\" on the profile for the renamed mod.");
             }
         }
         if (was_selected) {
@@ -76,16 +77,16 @@ std::string carry_out()
     }
     case Ask::DeleteMod: {
         if (g.running) {
-            return "Oyun açıkken değişiklik yapılamaz.";
+            return tx("Oyun açıkken değişiklik yapılamaz.", "Changes are not possible while the game is running.");
         }
         release_preview();
         const bool was_selected = is_selected(d.mod);
         const bool ok = mgr::remove_mod(*g.game_dir, d.mod, true);
-        after_change(ok, "Kaldırma");
+        after_change(ok, tx("Kaldırma", "Removal"));
         if (ok) {
             mgr::remove_preview(g.previews_dir, d.mod.name, true);
             mgr::library_remove_mod(g.library, d.mod);
-            g.message = d.mod.name + " kaldırıldı.";
+            g.message = d.mod.name + tx(" kaldırıldı.", " removed.");
             save_library();
             if (was_selected) {
                 g.selected.clear();
@@ -120,13 +121,13 @@ void ask(Ask what, const mgr::ModEntry& mod, const std::string& folder)
 void save_library()
 {
     if (!mgr::save_library(g.library, g.library_file)) {
-        g.message = "Favoriler ve klasörler kaydedilemedi.";
+        g.message = tx("Favoriler ve klasörler kaydedilemedi.", "Could not save favorites and folders.");
     }
 }
 
 void after_change(bool ok, const char* what)
 {
-    g.message = ok ? "" : std::string(what) + " yapılamadı (dosya kilitli veya yazma izni yok).";
+    g.message = ok ? "" : std::string(what) + tx(" yapılamadı (dosya kilitli veya yazma izni yok).", " failed (file locked or no write permission).");
     rescan_mods();
 }
 
@@ -158,20 +159,20 @@ void draw_mod_dialogs()
         bool ok = false;
         if (d.ask == Ask::DeleteMod || d.ask == Ask::DeleteFolder) {
             const bool mod = d.ask == Ask::DeleteMod;
-            ui::title(mod ? "\"" + d.mod.name + "\" kaldırılsın mı?" : "\"" + d.folder + "\" klasörü kaldırılsın mı?", w);
-            ui::text2(mod ? "Dosyalar Geri Dönüşüm Kutusu'na taşınır." : "İçindeki modlar silinmez, yalnızca klasörden çıkar.");
+            ui::title(mod ? tx("\"", "Remove \"") + std::string(d.mod.name) + tx("\" kaldırılsın mı?", "\"?") : tx("\"", "Remove the folder \"") + std::string(d.folder) + tx("\" klasörü kaldırılsın mı?", "\"?"), w);
+            ui::text2(mod ? tx("Dosyalar Geri Dönüşüm Kutusu'na taşınır.", "The files will move to the Recycle Bin.") : tx("İçindeki modlar silinmez, yalnızca klasörden çıkar.", "The mods inside are not deleted, they only leave the folder."));
             ImGui::Dummy(ImVec2(0, 4));
-            ok = ui::danger_button(mod ? "Kaldır" : "Klasörü sil", !mod || !g.running);
+            ok = ui::danger_button(mod ? tx("Kaldır", "Remove") : tx("Klasörü sil", "Delete folder"), !mod || !g.running);
         } else {
-            ui::title(std::string(d.ask == Ask::RenameMod ? "Modu yeniden adlandır"
-                          : d.ask == Ask::NewFolder     ? "Yeni klasör"
-                                                        : "Klasörü yeniden adlandır"),
+            ui::title(std::string(d.ask == Ask::RenameMod ? tx("Modu yeniden adlandır", "Rename mod")
+                          : d.ask == Ask::NewFolder     ? tx("Yeni klasör", "New folder")
+                                                        : tx("Klasörü yeniden adlandır", "Rename folder")),
                 w);
             if (ImGui::IsWindowAppearing()) {
                 ImGui::SetKeyboardFocusHere();
             }
             ImGui::SetNextItemWidth(w);
-            ok = ImGui::InputTextWithHint("##name", d.ask == Ask::RenameMod ? "Mod adı" : "Klasör adı", d.text, sizeof(d.text),
+            ok = ImGui::InputTextWithHint("##name", d.ask == Ask::RenameMod ? tx("Mod adı", "Mod name") : tx("Klasör adı", "Folder name"), d.text, sizeof(d.text),
                 ImGuiInputTextFlags_EnterReturnsTrue);
             if (!d.error.empty()) {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::red));
@@ -182,13 +183,13 @@ void draw_mod_dialogs()
             }
             ImGui::Dummy(ImVec2(0, 4));
             const bool can = d.ask != Ask::RenameMod || !g.running;
-            ok = (ui::primary_button(d.ask == Ask::NewFolder ? "Oluştur" : "Kaydet", can) || ok) && can;
+            ok = (ui::primary_button(d.ask == Ask::NewFolder ? tx("Oluştur", "Create") : tx("Kaydet", "Save"), can) || ok) && can;
         }
         if (ok) {
             d.confirmed = true;
         }
         ImGui::SameLine();
-        if (ui::button("Vazgeç") || ImGui::IsKeyPressed(ImGuiKey_Escape) || d.done) {
+        if (ui::button(tx("Vazgeç", "Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape) || d.done) {
             d.done = false;
             ImGui::CloseCurrentPopup();
         }

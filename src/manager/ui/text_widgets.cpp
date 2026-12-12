@@ -1,4 +1,5 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
+#include "lang.h"
 #include "theme.h"
 
 #include <cmath>
@@ -138,7 +139,7 @@ bool link_field(const char* label, const std::string& value)
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         const ImVec2 r1 = ImGui::GetItemRectMax();
         ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x, r1.y), r1, with_alpha(col::accent, 0.7f));
-        ImGui::SetTooltip("Klasörde göster");
+        ImGui::SetTooltip(tx("Klasörde göster", "Show in folder"));
     }
     // "Kopyala" says "Kopyalandı" for a moment after a click.
     ImGuiStorage* st = ImGui::GetStateStorage();
@@ -147,7 +148,7 @@ bool link_field(const char* label, const std::string& value)
     ImGui::PushFont(small_font());
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetFontSize() * 0.6f, ImGui::GetFontSize() * 0.15f));
     ImGui::PushID(label);
-    const bool copy = button(done ? "Kopyalandı##copy" : "Kopyala##copy");
+    const bool copy = button(done ? tx("Kopyalandı##copy", "Copied##copy") : tx("Kopyala##copy", "Copy##copy"));
     ImGui::PopID();
     if (copy) {
         ImGui::SetClipboardText(value.c_str());

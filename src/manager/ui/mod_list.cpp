@@ -1,4 +1,5 @@
 // "Modlarım", left side: search box, the list (favorites, folders, the rest) and its right-click menus.
+#include "lang.h"
 #include "app_state.h"
 #include "mod_dialogs.h"
 #include "theme.h"
@@ -128,11 +129,11 @@ void draw_ghost(const Ghost& gh, float to_y, float age, float u, ImVec2 clip0, I
 
 std::string subtitle(const mgr::ModEntry& m)
 {
-    const std::string up = (mod_has_update(m) ? "  ·  güncelleme var" : "") + std::string(mgr::mod_note(g.library, m).empty() ? "" : "  ·  not var");
+    const std::string up = (mod_has_update(m) ? tx("  ·  güncelleme var", "  ·  update available") : "") + std::string(mgr::mod_note(g.library, m).empty() ? "" : tx("  ·  not var", "  ·  has a note"));
     if (m.kind == mgr::ModKind::Dll) {
         return kind_label(m) + up;
     }
-    return std::string(kind_label(m)) + "  ·  " + std::to_string(m.file_count) + " dosya" + up;
+    return std::string(kind_label(m)) + "  ·  " + std::to_string(m.file_count) + tx_n((size_t)m.file_count, " dosya", " file", " files") + up;
 }
 
 void mod_menu(const mgr::ModEntry& m)
@@ -140,10 +141,10 @@ void mod_menu(const mgr::ModEntry& m)
     if (!ui::begin_popup_context_item("menu")) {
         return;
     }
-    if (ImGui::MenuItem(mgr::is_favorite(g.library, m) ? "Favorilerden çıkar" : "Favorilere ekle")) {
+    if (ImGui::MenuItem(mgr::is_favorite(g.library, m) ? tx("Favorilerden çıkar", "Remove from favorites") : tx("Favorilere ekle", "Add to favorites"))) {
         g_after = [m] { mgr::toggle_favorite(g.library, m), save_library(); };
     }
-    if (ui::begin_menu("Klasöre taşı")) {
+    if (ui::begin_menu(tx("Klasöre taşı", "Move to folder"))) {
         const std::string current = mgr::folder_of(g.library, m);
         ImGui::PushID("folders"); // a folder may be called "Yeni klasör…" too
         for (const auto& f : g.library.folders) {
@@ -155,18 +156,18 @@ void mod_menu(const mgr::ModEntry& m)
         if (!g.library.folders.empty()) {
             ImGui::Separator();
         }
-        if (ImGui::MenuItem("Yeni klasör…")) {
+        if (ImGui::MenuItem(tx("Yeni klasör…", "New folder…"))) {
             ask(Ask::NewFolder, m);
         }
-        if (ImGui::MenuItem("Klasörden çıkar", nullptr, false, !current.empty())) {
+        if (ImGui::MenuItem(tx("Klasörden çıkar", "Remove from folder"), nullptr, false, !current.empty())) {
             g_after = [m] { mgr::move_to_folder(g.library, m, ""), save_library(); };
         }
         ui::end_menu();
     }
-    if (ImGui::MenuItem("Yeniden adlandır…", nullptr, false, !g.running)) {
+    if (ImGui::MenuItem(tx("Yeniden adlandır…", "Rename…"), nullptr, false, !g.running)) {
         ask(Ask::RenameMod, m);
     }
-    if (ImGui::MenuItem("Sil…", nullptr, false, !g.running)) {
+    if (ImGui::MenuItem(tx("Sil…", "Delete…"), nullptr, false, !g.running)) {
         ask(Ask::DeleteMod, m);
     }
     if (m.kind == mgr::ModKind::Files && g.conflict_count.count(m.name)) {
@@ -179,10 +180,10 @@ void mod_menu(const mgr::ModEntry& m)
             idx += o.kind == m.kind;
         }
         ImGui::Separator();
-        if (ImGui::MenuItem("Öne al", nullptr, false, !g.running && idx > 0)) {
-            g_after = [m, idx] { after_change(mgr::move_mod(*g.game_dir, m, -idx), "Öne alma"); };
+        if (ImGui::MenuItem(tx("Öne al", "Move up"), nullptr, false, !g.running && idx > 0)) {
+            g_after = [m, idx] { after_change(mgr::move_mod(*g.game_dir, m, -idx), tx("Öne alma", "Move up")); };
         }
-        ImGui::SetItemTooltip("Çakışan dosyalarda bu modunki kullanılır");
+        ImGui::SetItemTooltip(tx("Çakışan dosyalarda bu modunki kullanılır", "This mod's files win when files conflict"));
     }
     ui::end_popup();
 }
@@ -232,7 +233,7 @@ void mod_row(const mgr::ModEntry& m, const char* section, float indent)
     ImGui::SetCursorPosX(top.x);
     center(ImGui::GetFrameHeight() * 0.82f);
     if (ui::toggle("on", m.enabled, !g.running)) {
-        g_after = [m] { after_change(mgr::set_enabled(*g.game_dir, m, !m.enabled), "Aç/Kapat"); };
+        g_after = [m] { after_change(mgr::set_enabled(*g.game_dir, m, !m.enabled), tx("Aç/Kapat", "On/Off")); };
     }
 
     ImGui::TableSetColumnIndex(1);
@@ -269,7 +270,7 @@ void mod_row(const mgr::ModEntry& m, const char* section, float indent)
     }
     if (ImGui::IsItemHovered()) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-        ImGui::SetTooltip("%s", favorite ? "Favorilerden çıkar" : "Favorilere ekle");
+        ImGui::SetTooltip("%s", favorite ? tx("Favorilerden çıkar", "Remove from favorites") : tx("Favorilere ekle", "Add to favorites"));
     }
     const ImVec2 s0 = ImGui::GetItemRectMin();
     const ImVec2 star_c(s0.x + star_box * 0.5f, s0.y + star_box * 0.5f);
@@ -294,7 +295,7 @@ void mod_row(const mgr::ModEntry& m, const char* section, float indent)
     center(ImGui::GetFrameHeight());
     auto clash = g.conflict_count.find(m.name);
     if (m.kind == mgr::ModKind::Files && clash != g.conflict_count.end()) {
-        ui::pill((std::to_string(clash->second) + " dosya").c_str(), ui::Tone::Orange, true);
+        ui::pill((std::to_string(clash->second) + tx_n((size_t)clash->second, " dosya", " file", " files")).c_str(), ui::Tone::Orange, true);
     } else {
         ImGui::AlignTextToFramePadding();
         ui::text2_centered("—");
@@ -375,10 +376,10 @@ void folder_section(const std::string& folder, const std::vector<const mgr::ModE
     }
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * u, 10 * u));
     if (ui::begin_popup_context_item("menu")) {
-        if (ImGui::MenuItem("Yeniden adlandır…")) {
+        if (ImGui::MenuItem(tx("Yeniden adlandır…", "Rename…"))) {
             ask(Ask::RenameFolder, {}, folder);
         }
-        if (ImGui::MenuItem("Klasörü sil")) {
+        if (ImGui::MenuItem(tx("Klasörü sil", "Delete folder"))) {
             ask(Ask::DeleteFolder, {}, folder);
         }
         ui::end_popup();
@@ -419,7 +420,7 @@ void draw_rows()
     }
     if (!favorites.empty()) {
         ImGui::PushID("favorites");
-        header_row("Favoriler", favorites.size(), nullptr);
+        header_row(tx("Favoriler", "Favorites"), favorites.size(), nullptr);
         ImGui::PopID();
         for (const auto* m : favorites) {
             mod_row(*m, "fav", 14 * u);
@@ -440,7 +441,7 @@ void draw_rows()
         ImGui::TableNextRow(ImGuiTableRowFlags_None, std::floor(56 * u));
         ImGui::TableSetColumnIndex(1);
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 18 * u);
-        ui::text2("Eşleşen mod yok");
+        ui::text2(tx("Eşleşen mod yok", "No matching mod"));
     }
 }
 
@@ -454,8 +455,8 @@ void draw_table()
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, toggle_w);
     ImGui::TableSetupColumn("Mod", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Son oturum", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Son oturum   ").x * 1.2f);
-    ImGui::TableSetupColumn("Çakışma", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Çakışma   ").x * 1.3f);
+    ImGui::TableSetupColumn(tx("Son oturum", "Last session"), ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(tx("Son oturum   ", "Last session   ")).x * 1.2f);
+    ImGui::TableSetupColumn(tx("Çakışma", "Conflict"), ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(tx("Çakışma   ", "Conflict   ")).x * 1.3f);
     ImGui::PushFont(ui::small_font());
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::text2));
     ui::table_headers(0b1100); // status pills sit centred under their headers
@@ -490,7 +491,7 @@ float draw_search_box(char* query, size_t size, float width)
         want_search_focus = false;
         ImGui::SetKeyboardFocusHere();
     }
-    ImGui::InputTextWithHint("##mod_search", "Mod ara…", query, size);
+    ImGui::InputTextWithHint("##mod_search", tx("Mod ara…", "Search mods…"), query, size);
     ImGui::PopStyleVar();
     return h + ImGui::GetStyle().ItemSpacing.y;
 }
@@ -505,8 +506,8 @@ void draw_mod_list(float width, float height)
     ui::begin_card("list", ImVec2(width, height));
     if (g.mods.empty()) {
         ImGui::SetCursorPosY(height * 0.38f);
-        ImGui::TextUnformatted("Henüz mod yok");
-        ui::text2("Mod eklemek için .dll, .exe, .zip, .7z, .rar veya klasörü pencereye sürükle ya da \"Mod ekle\"ye bas.");
+        ImGui::TextUnformatted(tx("Henüz mod yok", "No mods yet"));
+        ui::text2(tx("Mod eklemek için .dll, .exe, .zip, .7z, .rar veya klasörü pencereye sürükle ya da \"Mod ekle\"ye bas.", "To add a mod, drag a .dll, .exe, .zip, .7z, .rar or folder onto the window, or press \"Add mod\"."));
     } else {
         draw_table();
     }

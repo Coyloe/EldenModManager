@@ -1,6 +1,7 @@
 # Elden Mod Manager
 
-A small Windows mod loader and manager for ELDEN RING (Steam). The interface is in Turkish.
+A small Windows mod loader and manager for ELDEN RING (Steam). The interface is available in English
+and Turkish (Settings → Language).
 
 **Unofficial fan project. Not affiliated with or endorsed by FromSoftware or Bandai Namco.**
 ELDEN RING is a trademark of its owners.

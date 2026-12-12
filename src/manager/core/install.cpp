@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "manager/core/manager_core.h"
 
 #include <algorithm>
@@ -87,14 +88,14 @@ static void plan_game_folder(const std::vector<fs::directory_entry>& list, const
         const fs::path dst = game_dir / e.path().filename();
         const std::wstring n = lower(dst.filename());
         if (is_game_file(game_dir, dst) || is_loader_dll(dst) || n.starts_with(L"start_protected_game") || n.starts_with(L"mod_loader_")) {
-            p.error = "Paket oyunun kendi dosyasını değiştirmek istiyor (" + u8(e.path().filename().native()) + "); kurulmadı.";
+            p.error = tx("Paket oyunun kendi dosyasını değiştirmek istiyor (", "The package wants to replace the game's own file (") + u8(e.path().filename().native()) + tx("); kurulmadı.", "); it was not installed.");
             p.copies.clear();
             return;
         }
         p.copies.push_back({ e.path(), dst });
     }
     if (p.copies.empty()) {
-        p.error = "Pakette kurulacak dosya yok.";
+        p.error = tx("Pakette kurulacak dosya yok.", "The package has no file to install.");
     }
 }
 
@@ -127,8 +128,8 @@ static bool stage_loose_files(const fs::path& root, const std::string& name, con
     for (auto it = fs::recursive_directory_iterator(root, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (folder_for(*it)) {
             if (!seen.insert(lower(it->path().filename())).second) {
-                p.error = "Pakette aynı oyun dosyasının birden fazla seçeneği var (" + u8(it->path().filename().native())
-                    + "). İstediğin seçeneğin klasörünü tek başına kur.";
+                p.error = tx("Pakette aynı oyun dosyasının birden fazla seçeneği var (", "The package has more than one option for the same game file (") + u8(it->path().filename().native())
+                    + tx("). İstediğin seçeneğin klasörünü tek başına kur.", "). Install just the folder of the option you want.");
                 return true;
             }
             list.push_back(*it);
@@ -226,7 +227,7 @@ static void plan_folder(fs::path root, std::string name, const fs::path& mods, I
     } else if (fs::is_directory(root / L"mod")) {
         p.copies.push_back({ root / L"mod", mods / wide(name) });
     } else if (!stage_loose_files(root, name, mods, p)) {
-        p.error = "Tanınmayan paket: içinde .dll, .exe, oyun klasörü (parts, regulation.bin...), oyun dosyası (.partsbnd.dcx...) veya mod\\ klasörü yok.";
+        p.error = tx("Tanınmayan paket: içinde .dll, .exe, oyun klasörü (parts, regulation.bin...), oyun dosyası (.partsbnd.dcx...) veya mod\\ klasörü yok.", "Unrecognized package: it has no .dll, .exe, game folder (parts, regulation.bin...), game file (.partsbnd.dcx...) or mod\\ folder.");
     }
 }
 
@@ -239,7 +240,7 @@ InstallPlan plan_install(const fs::path& game_dir, const fs::path& input)
 
     if (fs::is_regular_file(input, ec) && ext == L".dll") {
         if (is_loader_dll(input)) {
-            p.error = "dinput8.dll bir mod değil, başka bir loader.";
+            p.error = tx("dinput8.dll bir mod değil, başka bir loader.", "dinput8.dll is not a mod, it is another loader.");
             return p;
         }
         p.kind = ModKind::Dll;
@@ -249,7 +250,7 @@ InstallPlan plan_install(const fs::path& game_dir, const fs::path& input)
         p.temp = new_temp();
         fs::create_directories(p.temp, ec);
         if (ec || !extract_zip(input, p.temp)) {
-            p.error = "Arşiv açılamadı.";
+            p.error = tx("Arşiv açılamadı.", "Could not open the archive.");
         } else {
             plan_folder(p.temp, u8(input.stem().native()), mods, p);
             p.source = p.temp;
@@ -270,7 +271,7 @@ InstallPlan plan_install(const fs::path& game_dir, const fs::path& input)
         plan_folder(input, u8(input.filename().native()), mods, p);
         p.source = input;
     } else {
-        p.error = "Desteklenmeyen dosya: .dll, .exe, .zip, .7z, .rar veya klasör kurulur.";
+        p.error = tx("Desteklenmeyen dosya: .dll, .exe, .zip, .7z, .rar veya klasör kurulur.", "Unsupported file: you can install a .dll, .exe, .zip, .7z, .rar or a folder.");
     }
 
     if (!p.error.empty()) {

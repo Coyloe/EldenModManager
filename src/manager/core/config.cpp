@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "manager/core/manager_core.h"
 
 #include <algorithm>
@@ -284,13 +285,13 @@ bool remove_mod(const fs::path& game_dir, const ModEntry& mod, bool to_recycle_b
 static std::string mod_name_error(const std::string& name)
 {
     if (name.find_first_not_of(' ') == std::string::npos) {
-        return "Ad boş olamaz.";
+        return tx("Ad boş olamaz.", "The name cannot be empty.");
     }
     if (std::any_of(name.begin(), name.end(), [](char c) { return (unsigned char)c < 32 || strchr("<>:\"/\\|?*", c); })) {
-        return "Adda şu karakterler kullanılamaz: < > : \" / \\ | ? *";
+        return tx("Adda şu karakterler kullanılamaz: < > : \" / \\ | ? *", "The name cannot contain these characters: < > : \" / \\ | ? *");
     }
     if (name.front() == ' ' || name.back() == ' ' || name.back() == '.') {
-        return "Ad boşlukla başlayamaz; boşluk veya noktayla bitemez.";
+        return tx("Ad boşlukla başlayamaz; boşluk veya noktayla bitemez.", "The name cannot start with a space, or end with a space or a dot.");
     }
     std::string base = name.substr(0, name.find('.')); // "NUL.txt" is reserved too
     base.erase(base.find_last_not_of(' ') + 1);
@@ -298,11 +299,11 @@ static std::string mod_name_error(const std::string& name)
         && base[3] >= '1' && base[3] <= '9';
     if (port || _stricmp(base.c_str(), "CON") == 0 || _stricmp(base.c_str(), "PRN") == 0 || _stricmp(base.c_str(), "AUX") == 0
         || _stricmp(base.c_str(), "NUL") == 0) {
-        return "Bu ad Windows'a ayrılmış, başka bir ad seç.";
+        return tx("Bu ad Windows'a ayrılmış, başka bir ad seç.", "Windows reserves this name, choose another one.");
     }
     // In the config '=' splits key and value; a line starting with these is a comment or a section.
     if (name.find('=') != std::string::npos || name[0] == ';' || name[0] == '#' || name[0] == '[') {
-        return "Adda = kullanılamaz; ad ; # veya [ ile başlayamaz.";
+        return tx("Adda = kullanılamaz; ad ; # veya [ ile başlayamaz.", "The name cannot contain =, or start with ; # or [.");
     }
     return {};
 }
@@ -318,7 +319,7 @@ std::string rename_mod(const fs::path& game_dir, const ModEntry& mod, const std:
     auto mods = scan_mods(game_dir, ini, SessionLog {});
     auto it = find_entry(mods, mod);
     if (it == mods.end()) {
-        return "Mod bulunamadı.";
+        return tx("Mod bulunamadı.", "Mod not found.");
     }
     const std::string old_name = it->name;
     if (new_name == old_name) {
@@ -337,7 +338,7 @@ std::string rename_mod(const fs::path& game_dir, const ModEntry& mod, const std:
     const bool taken = std::any_of(mods.begin(), mods.end(), [&](const ModEntry& m) { return &m != &*it && same_file_name(wide(m.name), new_w); });
     // mods\<name>.dll and mods\<name> belong together: both must be free.
     if (!case_only && (taken || fs::exists(mods_dir / (new_w + L".dll"), ec) || fs::exists(mods_dir / new_w, ec))) {
-        return "Bu adda bir mod veya klasör zaten var.";
+        return tx("Bu adda bir mod veya klasör zaten var.", "A mod or folder with this name already exists.");
     }
 
     std::vector<std::pair<fs::path, fs::path>> moves; // from -> to
@@ -351,7 +352,7 @@ std::string rename_mod(const fs::path& game_dir, const ModEntry& mod, const std:
         for (const wchar_t* ext : { L".ini", L".toml", L".json", L".cfg" }) { // config a mod keeps beside its .dll
             if (fs::is_regular_file(mods_dir / (old_w + ext), ec)) {
                 if (!case_only && fs::exists(mods_dir / (new_w + ext), ec)) {
-                    return "Bu adda bir ayar dosyası zaten var: " + u8(new_w + ext);
+                    return tx("Bu adda bir ayar dosyası zaten var: ", "A settings file with this name already exists: ") + u8(new_w + ext);
                 }
                 moves.push_back({ mods_dir / (old_w + ext), mods_dir / (new_w + ext) });
             }
@@ -444,12 +445,12 @@ std::string rename_mod(const fs::path& game_dir, const ModEntry& mod, const std:
     for (; done < moves.size(); ++done) {
         if (!MoveFileW(moves[done].first.c_str(), moves[done].second.c_str())) {
             undo();
-            return "Ad değiştirilemedi. Modun dosyaları başka bir programda açık olabilir.";
+            return tx("Ad değiştirilemedi. Modun dosyaları başka bir programda açık olabilir.", "Could not rename. The mod's files may be open in another program.");
         }
     }
     if (text != original && !write_text(config_file(game_dir), text)) {
         undo();
-        return "Ayar dosyası yazılamadı, ad değiştirilmedi.";
+        return tx("Ayar dosyası yazılamadı, ad değiştirilmedi.", "Could not write the settings file, so the name was not changed.");
     }
     if (!previews_dir.empty()) { // only a picture: a failure does not undo the rename
         MoveFileExW(preview_path(previews_dir, old_name).c_str(), preview_path(previews_dir, new_name).c_str(), MOVEFILE_REPLACE_EXISTING);

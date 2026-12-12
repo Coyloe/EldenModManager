@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "app_state.h"
 #include "settings.h"
 #include "theme.h"
@@ -53,7 +54,7 @@ std::string size_text(uintmax_t bytes)
 void draw_settings_mod_backup()
 {
     if (g_done.exchange(false)) {
-        g.message = g_result.empty() ? (g_was_restore ? "Modlar yedekten geri yüklendi." : "Mod yedeği alındı.") : g_result;
+        g.message = g_result.empty() ? (g_was_restore ? tx("Modlar yedekten geri yüklendi.", "Mods restored from the backup.") : tx("Mod yedeği alındı.", "Mod backup created.")) : g_result;
         g_busy = false;
         g_list_dirty = true;
         if (g_was_restore && g_result.empty()) {
@@ -64,16 +65,16 @@ void draw_settings_mod_backup()
         g_list = mgr::list_mod_backups(backup_dir());
         g_list_dirty = false;
     }
-    begin_setting("set_mod_backup", "Mod yedeği",
-        "Mod klasörünü ve yükleyici ayarını tek bir zip dosyasına toplar. Oyun dosyaları ve kayıtlar dahil değildir. "
-        "Geri yüklerken aynı adlı dosyaların üstüne yazılır, yedekte olmayan modlar silinmez.");
+    begin_setting("set_mod_backup", tx("Mod yedeği", "Mod backup"),
+        tx("Mod klasörünü ve yükleyici ayarını tek bir zip dosyasına toplar. Oyun dosyaları ve kayıtlar dahil değildir. "
+        "Geri yüklerken aynı adlı dosyaların üstüne yazılır, yedekte olmayan modlar silinmez.", "Packs the mod folder and loader settings into one zip file. Game files and saves are not included. Restoring overwrites files with the same name; mods that are not in the backup are not deleted."));
     const bool can = !g_busy && !g.running;
-    if (ui::button(g_busy ? "Çalışıyor…" : "Modları yedekle", can)) {
+    if (ui::button(g_busy ? tx("Çalışıyor…", "Working…") : tx("Modları yedekle", "Back up mods"), can)) {
         start_job(false, {});
     }
     if (g.running) {
         ImGui::SameLine();
-        ImGui::TextDisabled("Oyun açıkken kullanılamaz.");
+        ImGui::TextDisabled(tx("Oyun açıkken kullanılamaz.", "Not available while the game is running."));
     }
     const int shown = (int)std::min<size_t>(g_list.size(), 3);
     for (int i = 0; i < shown; ++i) {
@@ -83,7 +84,7 @@ void draw_settings_mod_backup()
         ImGui::Text("%s  ·  %s", b.when.c_str(), size_text(b.size).c_str());
         ImGui::SameLine();
         const bool asking = g_confirm == b.name;
-        if (ui::button(asking ? "Emin misin? Evet" : "Geri yükle", can)) {
+        if (ui::button(asking ? tx("Emin misin? Evet", "Are you sure? Yes") : tx("Geri yükle", "Restore"), can)) {
             if (asking) {
                 g_confirm.clear();
                 start_job(true, b.file);
@@ -92,7 +93,7 @@ void draw_settings_mod_backup()
             }
         }
         ImGui::SameLine();
-        if (ui::button("Klasörde göster")) {
+        if (ui::button(tx("Klasörde göster", "Show in folder"))) {
             const std::wstring arg = L"/select,\"" + b.file.native() + L"\"";
             ShellExecuteW(g.hwnd, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
         }

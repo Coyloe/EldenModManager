@@ -1,6 +1,7 @@
 // Built-in EAC switch (spec/SPEC-delta-v3.md §1). Uses the Anti-cheat Toggler's file layout so both tools read
 // each other's state: start_protected_game.exe(.original), steam_appid.txt / _steam_appid.txt, winhttp.dll / _winhttp.dll.
 // Only these names and our own dinput8.dll are ever touched; every change runs as one undoable transaction.
+#include "lang.h"
 #include "manager/core/manager_core.h"
 
 namespace mgr {
@@ -94,11 +95,11 @@ public:
     {
         std::string e = error_;
         if (!undo_failed_.empty()) {
-            e += " Geri alınamayan dosyalar:";
+            e += tx(" Geri alınamayan dosyalar:", " Files that could not be restored:");
             for (const auto& f : undo_failed_) {
                 e += " " + f;
             }
-            e += ". Steam'den oyun dosyalarını doğrula.";
+            e += tx(". Steam'den oyun dosyalarını doğrula.", ". Verify the game files in Steam.");
         }
         return e;
     }
@@ -111,7 +112,7 @@ private:
     };
     bool fail(const fs::path& p)
     {
-        error_ = u8(p.filename().native()) + " değiştirilemedi (dosya kullanımda veya izin yok); hiçbir şey değişmedi.";
+        error_ = u8(p.filename().native()) + tx(" değiştirilemedi (dosya kullanımda veya izin yok); hiçbir şey değişmedi.", " could not be changed (file in use or no permission); nothing changed.");
         return false;
     }
     std::vector<Step> steps_;
@@ -170,17 +171,17 @@ EacStatus eac_state(const fs::path& game_dir)
 {
     const Names n(game_dir);
     if (!present(n.launcher)) {
-        return { EacState::Broken, "start_protected_game.exe yok. Steam'den oyun dosyalarını doğrula." };
+        return { EacState::Broken, tx("start_protected_game.exe yok. Steam'den oyun dosyalarını doğrula.", "start_protected_game.exe is missing. Verify the game files in Steam.") };
     }
     const uintmax_t size = size_of(n.launcher);
     if (size >= k_game_copy_min) {
-        return { EacState::Broken, "start_protected_game.exe yerine oyunun kendisi kopyalanmış. Steam'den oyun dosyalarını doğrula." };
+        return { EacState::Broken, tx("start_protected_game.exe yerine oyunun kendisi kopyalanmış. Steam'den oyun dosyalarını doğrula.", "The game itself was copied over start_protected_game.exe. Verify the game files in Steam.") };
     }
     if (size >= k_stub_max) {
         return { EacState::On, "" };
     }
     if (size_of(n.original) < k_stub_max) {
-        return { EacState::Broken, "EAC kapalı ama asıl başlatıcının yedeği (start_protected_game.exe.original) yok. Steam'den oyun dosyalarını doğrula." };
+        return { EacState::Broken, tx("EAC kapalı ama asıl başlatıcının yedeği (start_protected_game.exe.original) yok. Steam'den oyun dosyalarını doğrula.", "EAC is off but the backup of the real launcher (start_protected_game.exe.original) is missing. Verify the game files in Steam.") };
     }
     return { EacState::Off, "" };
 }
@@ -192,10 +193,10 @@ std::string set_eac(const fs::path& game_dir, bool on, const fs::path& stub)
         return s.detail;
     }
     if ((s.state == EacState::On) == on) {
-        return on ? "EAC zaten açık." : "EAC zaten kapalı.";
+        return on ? tx("EAC zaten açık.", "EAC is already on.") : tx("EAC zaten kapalı.", "EAC is already off.");
     }
     if (!on && (!present(stub) || size_of(stub) >= k_stub_max)) {
-        return "eac_off_stub.exe yöneticinin yanında yok; yöneticiyi yeniden kur.";
+        return tx("eac_off_stub.exe yöneticinin yanında yok; yöneticiyi yeniden kur.", "eac_off_stub.exe is not next to the manager; reinstall the manager.");
     }
     const Names n(game_dir);
     Transaction t;

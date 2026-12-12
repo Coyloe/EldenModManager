@@ -1,4 +1,5 @@
 // FLVER2 meshes (layout as documented by SoulsFormats; our own reader) and model loading from part/chr binders.
+#include "lang.h"
 #include "manager/core/model_core.h"
 
 #include <algorithm>
@@ -243,7 +244,7 @@ std::optional<Model> load_model(const fs::path& file, const fs::path& oodle_dll,
     };
     auto binder = read(file);
     if (!binder) {
-        return fail("Dosya açılamadı (sıkıştırma çözülemedi).");
+        return fail(tx("Dosya açılamadı (sıkıştırma çözülemedi).", "Could not open the file (decompression failed)."));
     }
     std::vector<Bytes> tex_binders; // keeps the texbnd buffer alive for the TPF views below
     auto files = read_bnd4(*binder);
@@ -266,7 +267,7 @@ std::optional<Model> load_model(const fs::path& file, const fs::path& oodle_dll,
         }
     }
     if (!model) {
-        return fail(files.empty() ? "Tanınmayan dosya biçimi." : "İçinde okunabilir bir model yok.");
+        return fail(files.empty() ? tx("Tanınmayan dosya biçimi.", "Unrecognized file format.") : tx("İçinde okunabilir bir model yok.", "There is no readable model in it."));
     }
     for (auto& part : model->parts) {
         if (part.albedo_name.empty()) continue;

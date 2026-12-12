@@ -1,4 +1,5 @@
 // Mod scanning (mods\, config, last session log) and the per-mod file list of the detail panel.
+#include "lang.h"
 #include "app_state.h"
 #include "theme.h"
 #include "unroll.h"
@@ -114,7 +115,7 @@ void draw_mod_files(const mgr::ModEntry& m)
     ImGui::PushFont(ui::small_font());
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::text2));
     const size_t n = m.kind == mgr::ModKind::Files ? m.file_count : mod_files(m).size();
-    const bool open = ImGui::TreeNodeEx("files", ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen, "Dosyalar (%zu)", n);
+    const bool open = ImGui::TreeNodeEx("files", ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen, tx("Dosyalar (%zu)", "Files (%zu)"), n);
     const ImGuiID id = ImGui::GetItemID();
     ImGui::PopStyleColor();
     ImGui::PopFont();
