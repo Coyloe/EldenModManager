@@ -1,0 +1,29 @@
+// Installer icon and version. The manager files themselves are in the generated setup_payload.rc (CMakeLists.txt).
+#include <winver.h>
+#include "contract.h"
+
+1 ICON "../../assets/app.ico"
+// Display serif (SIL OFL 1.1, assets/fonts/Cinzel-OFL.txt), loaded by ui::load_fonts.
+201 RCDATA "../../assets/fonts/Cinzel-SemiBold.ttf"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION LOADER_VERSION_NUM
+PRODUCTVERSION LOADER_VERSION_NUM
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041F04B0"
+        BEGIN
+            VALUE "FileDescription", "Elden Mod Manager Kurulumu"
+            VALUE "ProductName", "Elden Mod Manager"
+            VALUE "FileVersion", LOADER_VERSION_STR
+            VALUE "ProductVersion", LOADER_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x41F, 1200
+    END
+END

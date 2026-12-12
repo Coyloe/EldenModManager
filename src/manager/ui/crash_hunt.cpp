@@ -1,0 +1,358 @@
+// "Çökmeyi bul": finds the mod that crashes the game by halving. Half of the suspects are switched off, the user plays,
+// answers whether it crashed, and the suspects shrink to the half that holds the culprit. The state is kept in
+// %APPDATA%\EldenModManager\crash_hunt.txt, so closing the manager mid-hunt never leaves mods switched off for good.
+#include "app_state.h"
+#include "theme.h"
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <imgui.h>
+
+namespace {
+
+enum Stage { Ready, Playing, Ask, Found };
+
+struct Hunt {
+    bool active = false;
+    int stage = Ready;
+    int round = 1;
+    bool seen = false;         // the game was seen running in this round
+    std::string log_before;    // g.log.started when the round began: a different one means a new session
+    std::vector<std::string> original; // mods that were on before the hunt
+    std::vector<std::string> suspects;
+    std::vector<std::string> testing;  // the suspects that are on in this round
+} h;
+
+std::string key_of(const mgr::ModEntry& m)
+{
+    return (m.kind == mgr::ModKind::Dll ? "d:" : "f:") + m.name;
+}
+
+bool has(const std::vector<std::string>& v, const std::string& k)
+{
+    return std::find(v.begin(), v.end(), k) != v.end();
+}
+
+std::string name_of(const std::string& key)
+{
+    return key.substr(2);
+}
+
+fs::path state_file()
+{
+    return g.library_file.empty() ? fs::path() : g.library_file.parent_path() / L"crash_hunt.txt";
+}
+
+void save_state()
+{
+    const fs::path f = state_file();
+    if (f.empty()) {
+        return;
+    }
+    std::error_code ec;
+    if (!h.active) {
+        fs::remove(f, ec);
+        return;
+    }
+    fs::create_directories(f.parent_path(), ec);
+    std::ofstream o(f, std::ios::binary | std::ios::trunc);
+    o << "stage\t" << h.stage << "\nround\t" << h.round << "\nseen\t" << h.seen << "\nlog\t" << h.log_before << "\n";
+    for (const auto& k : h.original) {
+        o << "O\t" << k << "\n";
+    }
+    for (const auto& k : h.suspects) {
+        o << "S\t" << k << "\n";
+    }
+    for (const auto& k : h.testing) {
+        o << "T\t" << k << "\n";
+    }
+}
+
+// One mod on or off, then the list is read again: a change can rename files and the entries are stale after it.
+void set_mod(const std::string& key, bool want)
+{
+    for (const auto& m : g.mods) {
+        if (key_of(m) != key) {
+            continue;
+        }
+        if (m.enabled != want && !mgr::set_enabled(*g.game_dir, m, want)) {
+            g.message = name_of(key) + " değiştirilemedi (dosya kilitli olabilir).";
+        }
+        rescan_mods();
+        return;
+    }
+}
+
+void apply_round()
+{
+    const size_t take = (h.suspects.size() + 1) / 2;
+    h.testing.assign(h.suspects.begin(), h.suspects.begin() + take);
+    for (const auto& k : h.suspects) {
+        set_mod(k, has(h.testing, k));
+    }
+    h.stage = Ready;
+    h.seen = false;
+    save_state();
+}
+
+// Every mod that was on goes back on, except keep_off (the culprit, when the user asks for it).
+void finish(const std::string& keep_off)
+{
+    for (const auto& k : h.original) {
+        set_mod(k, k != keep_off);
+    }
+    h = Hunt();
+    save_state();
+}
+
+int tries_left()
+{
+    return (int)std::ceil(std::log2((double)std::max<size_t>(h.suspects.size(), 1)));
+}
+
+void name_list(const char* label, const std::vector<std::string>& keys, bool want_in, ImU32 color)
+{
+    std::string s;
+    int n = 0, shown = 0;
+    for (const auto& k : h.suspects) {
+        if (has(keys, k) != want_in) {
+            continue;
+        }
+        ++n;
+        if (shown < 6) {
+            s += (shown ? ", " : "") + name_of(k);
+            ++shown;
+        }
+    }
+    if (n > shown) {
+        s += " +" + std::to_string(n - shown);
+    }
+    if (n == 0) {
+        return;
+    }
+    ImGui::PushFont(ui::small_font());
+    ui::text2(label);
+    ImGui::PopFont();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(color));
+    ImGui::TextWrapped("%s", s.c_str());
+    ImGui::PopStyleColor();
+    ImGui::Dummy(ImVec2(0, 4));
+}
+
+void wrapped2(const std::string& text)
+{
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::text2));
+    ImGui::TextWrapped("%s", text.c_str());
+    ImGui::PopStyleColor();
+}
+
+} // namespace
+
+bool crash_hunt_active()
+{
+    return h.active;
+}
+
+void crash_hunt_resume()
+{
+    const fs::path f = state_file();
+    std::error_code ec;
+    if (f.empty() || !fs::exists(f, ec)) {
+        return;
+    }
+    std::ifstream in(f, std::ios::binary);
+    Hunt r;
+    for (std::string line; std::getline(in, line);) {
+        const size_t t = line.find('\t');
+        if (t == std::string::npos) {
+            continue;
+        }
+        const std::string tag = line.substr(0, t), val = line.substr(t + 1);
+        if (tag == "stage") {
+            r.stage = std::clamp(atoi(val.c_str()), 0, 3);
+        } else if (tag == "round") {
+            r.round = std::max(1, atoi(val.c_str()));
+        } else if (tag == "seen") {
+            r.seen = val == "1";
+        } else if (tag == "log") {
+            r.log_before = val;
+        } else if (tag == "O") {
+            r.original.push_back(val);
+        } else if (tag == "S") {
+            r.suspects.push_back(val);
+        } else if (tag == "T") {
+            r.testing.push_back(val);
+        }
+    }
+    if (r.original.empty() || r.suspects.empty()) {
+        fs::remove(f, ec);
+        return;
+    }
+    r.active = true;
+    h = r;
+}
+
+void crash_hunt_start()
+{
+    if (!g.game_dir || g.running) {
+        g.message = "Önce oyunu kapat.";
+        return;
+    }
+    if (g.loader != mgr::LoaderState::Installed) {
+        g.message = "Loader kurulu değil: modlar yüklenmediği için çökme aranamaz.";
+        return;
+    }
+    if (g.eac.state == mgr::EacState::On) {
+        g.message = "Easy Anti-Cheat açık: modlar yüklenmez. Önce EAC'yi kapat.";
+        return;
+    }
+    Hunt n;
+    for (const auto& m : g.mods) {
+        if (m.enabled) {
+            n.original.push_back(key_of(m));
+        }
+    }
+    if (n.original.size() < 2) {
+        g.message = "Çökmeyi aramak için en az 2 mod açık olmalı.";
+        return;
+    }
+    n.suspects = n.original;
+    n.active = true;
+    h = n;
+    apply_round();
+}
+
+void draw_crash_hunt()
+{
+    if (!h.active) {
+        return;
+    }
+    // The game's end moves the hunt on: the round is over and the user is asked how it went.
+    if (h.stage == Playing) {
+        if (g.running) {
+            h.seen = true;
+        } else if (h.seen) {
+            rescan_mods(); // reads the log the game just wrote
+            h.stage = Ask;
+            save_state();
+        }
+    }
+    if (!ImGui::IsPopupOpen("crash_hunt")) {
+        ImGui::OpenPopup("crash_hunt");
+    }
+    const float u = ImGui::GetFontSize() / 17.0f;
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(560 * u, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28 * u, 24 * u));
+    if (ImGui::BeginPopupModal("crash_hunt", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        ImGui::PushFont(ui::title_font());
+        ImGui::TextUnformatted(h.stage == Found ? "Çökmenin sebebi bulundu" : "Çökmeyi bul");
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(0, 4 * u));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 504 * u);
+        const bool busy = g.running;
+        if (h.stage == Ready) {
+            wrapped2("Şüpheli modların yarısı kapatıldı. Oyunu başlat, çökmeye yol açan şeyi yapmaya çalış (ya da birkaç dakika oyna), sonra oyunu kapat.");
+            ImGui::Dummy(ImVec2(0, 6 * u));
+            name_list("AÇIK", h.testing, true, ui::col::green);
+            name_list("KAPALI", h.testing, false, ui::col::red);
+            wrapped2("Tur " + std::to_string(h.round) + "  ·  kalan şüpheli " + std::to_string(h.suspects.size())
+                + " mod  ·  en fazla " + std::to_string(tries_left()) + " deneme");
+            ImGui::Dummy(ImVec2(0, 10 * u));
+            if (ui::primary_button(launch_label(), !busy && !launch_waiting())) {
+                launch_clicked();
+                h.log_before = g.log.started;
+                h.stage = Playing;
+                h.seen = false;
+                save_state();
+            }
+            ImGui::SameLine();
+            if (ui::button("Vazgeç, eski haline getir", !busy)) {
+                finish("");
+            }
+        } else if (h.stage == Playing) {
+            wrapped2(g.running ? "Oyun çalışıyor. Çökmeyi dene; oyun kapanınca sonucu soracağım."
+                               : "Oyunun açılması bekleniyor…");
+            ImGui::Dummy(ImVec2(0, 10 * u));
+            if (!g.running && ui::button("Oyun açılmadı, geri dön")) {
+                h.stage = Ready;
+                save_state();
+            }
+        } else if (h.stage == Ask) {
+            const bool fresh = g.log.present && g.log.started != h.log_before;
+            const bool crashed = fresh && g.log.crash;
+            if (crashed) {
+                wrapped2("Günlükte bu turdan bir çökme kaydı var.");
+            } else if (fresh) {
+                wrapped2("Günlükte bu tur için çökme kaydı yok.");
+            } else {
+                wrapped2("Bu tur için günlükte yeni bir oturum görünmüyor; oyun hiç açılmamış olabilir.");
+            }
+            ImGui::Dummy(ImVec2(0, 4 * u));
+            ImGui::TextUnformatted("Bu turda oyun çöktü mü?");
+            ImGui::Dummy(ImVec2(0, 8 * u));
+            bool crash_answer = false, ok_answer = false;
+            if (crashed ? ui::primary_button("Evet, çöktü") : ui::button("Evet, çöktü")) {
+                crash_answer = true;
+            }
+            ImGui::SameLine();
+            if ((fresh && !crashed) ? ui::primary_button("Hayır, çökmedi") : ui::button("Hayır, çökmedi")) {
+                ok_answer = true;
+            }
+            ImGui::SameLine();
+            if (ui::button("Bu turu tekrarla")) {
+                h.stage = Ready;
+                save_state();
+            }
+            if (crash_answer) {
+                h.suspects = h.testing; // the culprit is among the mods that were on
+            } else if (ok_answer) {
+                std::vector<std::string> rest;
+                for (const auto& k : h.suspects) {
+                    if (!has(h.testing, k)) {
+                        rest.push_back(k);
+                    }
+                }
+                h.suspects = rest; // the culprit is among the mods that were off
+            }
+            if (crash_answer || ok_answer) {
+                ++h.round;
+                if (h.suspects.size() <= 1) {
+                    h.stage = Found;
+                    save_state();
+                } else {
+                    apply_round();
+                }
+            }
+        } else if (h.stage == Found) {
+            const std::string who = h.suspects.empty() ? "" : name_of(h.suspects.front());
+            ImGui::PushFont(ui::title_font());
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::accent));
+            ImGui::TextUnformatted(who.c_str());
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+            ImGui::Dummy(ImVec2(0, 4 * u));
+            wrapped2("Çökme büyük olasılıkla bu moddan. Emin olmak için yalnızca bu modu açıp dene. Oyun hiçbir turda "
+                     "çökmediyse sorun birden fazla modun birlikte çalışmasından da olabilir.");
+            ImGui::Dummy(ImVec2(0, 10 * u));
+            if (ui::primary_button("Bu modu kapalı bırak", !busy)) {
+                finish(h.suspects.empty() ? "" : h.suspects.front());
+                g.message = who + " kapatıldı, diğer modlar eski haline döndü.";
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ui::button("Hepsini eski haline getir", !busy)) {
+                finish("");
+                g.message = "Modlar eski haline döndü.";
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::PopTextWrapPos();
+        if (!h.active) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+}

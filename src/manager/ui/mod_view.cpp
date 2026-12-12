@@ -1,0 +1,414 @@
+// "Modlarım": the detail panel on the right and the draggable divider; the list on the left is mod_list.cpp.
+#include "app_state.h"
+#include "mod_dialogs.h"
+#include "theme.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cwchar>
+#include <imgui.h>
+
+// ---- Shared motion helpers (also used by external_view.cpp, saves_view.cpp, mod_scan.cpp) ----
+
+// True when motion should play: the in-app switch and Windows "Show animations" both on. Evaluated once per frame.
+bool anim_on()
+{
+    static int frame = -1;
+    static bool on = true;
+    if (frame != ImGui::GetFrameCount()) {
+        frame = ImGui::GetFrameCount();
+        if (!ui::animations) {
+            on = false;
+        } else {
+            const ImGuiID probe = 0xA11A11A1; // ui::ease snaps to its target only when Windows animations are off
+            ImGui::GetStateStorage()->SetFloat(probe, 0.0f);
+            on = ui::ease(probe, 1.0f, 0.001f, true) < 0.5f;
+        }
+    }
+    return on;
+}
+
+// Time-based ease-out cubic: 0 until t0 + delay, 1 at t0 + delay + dur. Always 1 when motion is off.
+float anim_ease(double t0, float delay, float dur)
+{
+    if (!anim_on()) {
+        return 1.0f;
+    }
+    const float p = std::clamp((float)(ImGui::GetTime() - t0 - delay) / dur, 0.0f, 1.0f);
+    const float q = 1.0f - p;
+    return 1.0f - q * q * q;
+}
+
+// Everything drawn between fx_begin and fx_end (vertices of dl) is faded to alpha and moved down by dy pixels.
+int fx_begin(ImDrawList* dl)
+{
+    return dl->VtxBuffer.Size;
+}
+
+void fx_end(ImDrawList* dl, int first, float alpha, float dy)
+{
+    if (alpha >= 1.0f && dy == 0.0f) {
+        return;
+    }
+    alpha = std::clamp(alpha, 0.0f, 1.0f);
+    ImDrawVert* v = dl->VtxBuffer.Data;
+    for (int i = first; i < dl->VtxBuffer.Size; ++i) {
+        const ImU32 a = (ImU32)((float)(v[i].col >> IM_COL32_A_SHIFT) * alpha + 0.5f);
+        v[i].col = (v[i].col & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT);
+        v[i].pos.y += dy;
+    }
+}
+
+bool is_selected(const mgr::ModEntry& m)
+{
+    return m.name == g.selected && m.kind == g.selected_kind;
+}
+
+const char* kind_label(const mgr::ModEntry& m)
+{
+    return m.kind == mgr::ModKind::Dll ? "DLL mod" : "Mod";
+}
+
+namespace {
+
+const mgr::ModEntry* selected_mod()
+{
+    for (const auto& m : g.mods) {
+        if (is_selected(m)) {
+            return &m;
+        }
+    }
+    return nullptr;
+}
+
+// The last session's CRASH line blames this DLL mod.
+bool crashed(const mgr::ModEntry& m)
+{
+    return m.kind == mgr::ModKind::Dll && g.log.crash && g.log.crash->mod == m.name;
+}
+
+} // namespace
+
+void last_pill(const mgr::ModEntry& m, bool centered)
+{
+    if (!m.enabled) {
+        ui::pill("Kapalı", ui::Tone::Grey, centered);
+        return;
+    }
+    if (crashed(m)) {
+        ui::pill("Çökme şüphesi", ui::Tone::Red, centered);
+        return;
+    }
+    switch (m.last) {
+    case mgr::LastSession::Loaded: ui::pill("Yüklendi", ui::Tone::Green, centered); break;
+    case mgr::LastSession::Failed: ui::pill(("Hata " + m.last_detail).c_str(), ui::Tone::Red, centered); break;
+    case mgr::LastSession::NotSeen: ui::pill("Görülmedi", ui::Tone::Orange, centered); break;
+    }
+}
+
+namespace {
+
+// Shown while no mod is selected: the collection at a glance instead of an empty panel.
+// Nothing picked: the same centred panel as the other tabs, with the collection's numbers as its rows.
+void draw_overview(float height)
+{
+    size_t on = 0, loaded = 0;
+    for (const auto& m : g.mods) {
+        on += m.enabled;
+        loaded += m.enabled && m.last == mgr::LastSession::Loaded;
+    }
+    draw_empty_state(height, "Modlarım", "Ayrıntı için soldaki listeden bir mod seç.",
+        { std::to_string(on) + " / " + std::to_string(g.mods.size()) + " mod açık",
+            "Son oturumda " + std::to_string(loaded) + " mod yüklendi",
+            g.conflicts.empty() ? "Çakışan dosya yok" : std::to_string(g.conflicts.size()) + " dosya çakışıyor" });
+}
+
+// "126" -> "126: Belirtilen modül bulunamadı." in the system language.
+std::string win32_text(const std::string& code)
+{
+    wchar_t* buf = nullptr;
+    const DWORD n = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+        nullptr, (DWORD)strtoul(code.c_str(), nullptr, 10), 0, (LPWSTR)&buf, 0, nullptr);
+    std::wstring text = n ? std::wstring(buf, n) : L"";
+    LocalFree(buf);
+    while (!text.empty() && iswspace(text.back())) {
+        text.pop_back();
+    }
+    return text.empty() ? code : code + ": " + u8(text);
+}
+
+// The enabled file mod that gives the game this file now (first in priority order), or "" for the game's own.
+std::string serving_mod(const fs::path& rel)
+{
+    for (const auto& m : g.mods) {
+        std::error_code ec;
+        if (m.kind == mgr::ModKind::Files && m.enabled && fs::is_regular_file(m.path / rel, ec)) {
+            return m.name;
+        }
+    }
+    return "";
+}
+
+// A file switch clicked this frame. Applied after the panel is drawn: the rescan replaces g.mods, which the panel reads.
+struct FileAction {
+    fs::path rel;
+    bool enable;
+};
+std::optional<FileAction> g_file_action;
+bool g_disable_crashed = false; // "Modu kapat" under a crash notice, applied like g_file_action
+
+// Gold flash on the file row that was just switched (400 ms fade).
+std::wstring g_flash_rel;
+double g_flash_t0 = -10;
+
+// Small switch + path; records the click. Locked while the game runs.
+void file_row(const wchar_t* rel, bool on)
+{
+    ImGui::PushID(rel);
+    if (!g_flash_rel.empty() && std::wcscmp(g_flash_rel.c_str(), rel) == 0) {
+        const float a = 1.0f - anim_ease(g_flash_t0, 0.0f, 0.4f);
+        if (a > 0.01f) {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x - 4, p.y - 2), ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y + ImGui::GetFrameHeight() * 0.82f + 2),
+                IM_COL32(0xD4, 0xA6, 0x3F, (int)(a * 61.0f)), 6.0f);
+        }
+    }
+    const float y = ImGui::GetCursorPosY();
+    if (ui::toggle("file", on, !g.running)) {
+        g_file_action = FileAction { rel, !on };
+    }
+    ImGui::SameLine();
+    ImGui::SetCursorPosY(y + (ImGui::GetFrameHeight() * 0.82f - ImGui::GetTextLineHeight()) * 0.5f);
+    ImGui::TextUnformatted(u8(rel).c_str());
+    ImGui::PopID();
+}
+
+// The user's own note on a mod; saved when the box loses focus.
+void draw_note_section(const mgr::ModEntry& m)
+{
+    static std::string note_key;
+    static char buf[600] = "";
+    const std::string key = (m.kind == mgr::ModKind::Dll ? "d:" : "f:") + m.name;
+    if (note_key != key) { // another mod: its own text
+        note_key = key;
+        snprintf(buf, sizeof(buf), "%s", mgr::mod_note(g.library, m).c_str());
+    }
+    ImGui::PushID("note");
+    ImGui::PushFont(ui::small_font());
+    ui::text2("Not");
+    ImGui::PopFont();
+    const float h = ImGui::GetTextLineHeight() * 3.6f;
+    ImGui::InputTextMultiline("##note", buf, sizeof(buf), ImVec2(-1, h));
+    if (!buf[0] && !ImGui::IsItemActive()) { // the empty box says what it is for
+        const ImVec2 p = ImGui::GetItemRectMin();
+        ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + ImGui::GetStyle().FramePadding.x, p.y + ImGui::GetStyle().FramePadding.y),
+            ui::col::text2, "Kendi notun: bu mod ne işe yarıyor, neye dikkat etmeli…");
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        mgr::set_mod_note(g.library, m, buf);
+        save_library();
+    }
+    ImGui::Dummy(ImVec2(0, 2));
+    ImGui::PopID();
+}
+
+void draw_detail_body(const mgr::ModEntry& m)
+{
+    draw_preview(m);
+    ImGui::Spacing();
+    ui::title(m.name);
+    ui::pill(kind_label(m), ui::Tone::Info);
+    ImGui::SameLine();
+    ui::pill(m.enabled ? "Açık" : "Kapalı", m.enabled ? ui::Tone::Green : ui::Tone::Grey);
+    if (m.enabled) { // last_pill would only repeat "Kapalı"
+        ImGui::SameLine();
+        last_pill(m);
+    }
+    ImGui::Separator();
+
+    if (ui::link_field("Konum", u8(m.path.native()))) {
+        reveal_path(m.path);
+    }
+    draw_mod_files(m);
+    ImGui::Dummy(ImVec2(0, 2));
+    draw_update_section(m);
+    draw_note_section(m);
+    if (m.kind == mgr::ModKind::Files) {
+        if (auto lines = g.part_lines.find(m.name); lines != g.part_lines.end()) {
+            std::string all;
+            for (const auto& l : lines->second) {
+                all += (all.empty() ? "" : "\n") + l;
+            }
+            ui::field("Değiştirdiği ekipman", all);
+        }
+        if (!m.savefile.empty()) {
+            ui::field("Ayrı kayıt dosyası", m.savefile + "\nBu mod açıkken oyun kendi kaydını kullanır, normal kayıtların "
+                "değişmez. İlk açılışta yeni karakterle başla.");
+        }
+    }
+    if (m.enabled && m.last == mgr::LastSession::Failed) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::red));
+        ui::field("Son oturumdaki hata", win32_text(m.last_detail));
+        ImGui::PopStyleColor();
+    }
+    if (m.enabled && crashed(m)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::red));
+        ui::field("Son oturumda oyun çöktü", mgr::crash_code_text(g.log.crash->code) + "  ·  " + g.log.crash->module);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::text2));
+        ImGui::TextWrapped("Çökme bu modun kodunda ya da onun çağrısı sırasında oldu. Modu kapatıp oyunu yeniden dene.");
+        ImGui::PopStyleColor(2);
+        if (ui::button("Modu kapat", !g.running)) {
+            g_disable_crashed = true; // applied after the card: the rescan replaces the entry m points to
+        }
+    }
+    if (m.kind != mgr::ModKind::Files) {
+        return;
+    }
+    auto count = g.conflict_count.find(m.name);
+    if (m.enabled && count != g.conflict_count.end()) {
+        ImGui::PushFont(ui::small_font());
+        ui::text2(("Çakışan dosyalar (" + std::to_string(count->second) + ")").c_str());
+        ImGui::PushTextWrapPos(0);
+        ui::text2("Bu dosyaları birden fazla mod değiştiriyor; oyunda \"kazanır\" yazan modunki görünür. Başka bir modun "
+                  "kazanması için listede ona sağ tıklayıp \"Öne al\"ı seç. Bir dosyayı burada kapatırsan diğer modunki kullanılır.");
+        ImGui::PopTextWrapPos();
+        ImGui::PopFont();
+        if (const auto reg = g.conflicts.find(L"regulation.bin"); reg != g.conflicts.end()
+            && std::find(reg->second.begin(), reg->second.end(), m.name) != reg->second.end()) {
+            ImGui::PushFont(ui::small_font());
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
+            ImGui::TextWrapped("regulation.bin birleştirilemez: kazanmayan modun oyun ayarları tamamen kaybolur. Bu modları birlikte "
+                               "kullanmak için önce DSMapStudio ya da Smithbox gibi bir araçla tek dosyada birleştir.");
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+        }
+        for (const auto& [rel, holders] : g.conflicts) {
+            if (std::find(holders.begin(), holders.end(), m.name) == holders.end()) {
+                continue;
+            }
+            const bool wins = holders[0] == m.name;
+            file_row(rel.c_str(), true);
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(wins ? ui::col::green : ui::col::orange));
+            ImGui::TextUnformatted(wins ? "kazanır" : ("ezilir  ·  " + holders[0]).c_str());
+            ImGui::PopStyleColor();
+        }
+    }
+    auto off = g.disabled_files.find(m.name);
+    if (off == g.disabled_files.end()) {
+        return;
+    }
+    ImGui::Spacing();
+    ImGui::PushFont(ui::small_font());
+    ui::text2(("Kapatılan dosyalar (" + std::to_string(off->second.size()) + ")  ·  anahtarla geri aç").c_str());
+    ImGui::PopFont();
+    for (const auto& rel : off->second) {
+        file_row(rel.c_str(), false);
+        ImGui::SameLine();
+        const std::string now = serving_mod(rel);
+        ui::text2(now.empty() ? "→ oyunun kendi dosyası kullanılıyor" : ("→ " + now + " kullanılıyor").c_str());
+    }
+}
+
+void draw_detail(float height)
+{
+    ui::begin_card("detail", ImVec2(0, height));
+    const mgr::ModEntry* sel = selected_mod();
+    static std::string prev_name; // a new selection: the content fades in and slides up 8px over 200 ms
+    static int prev_kind = -1;
+    static double fade_t0 = -10;
+    if (sel && (sel->name != prev_name || (int)sel->kind != prev_kind)) {
+        prev_name = sel->name;
+        prev_kind = (int)sel->kind;
+        fade_t0 = ImGui::GetTime();
+    } else if (!sel && prev_kind != -1) {
+        prev_name.clear();
+        prev_kind = -1;
+    }
+    if (!sel) {
+        release_preview();
+        draw_overview(height);
+        ui::end_card();
+        return;
+    }
+    const float actions_h = ImGui::GetFrameHeightWithSpacing() * (g.running ? 2.0f : 1.0f);
+    ImGui::BeginChild("detail_body", ImVec2(0, ImGui::GetContentRegionAvail().y - actions_h));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const int fx = fx_begin(dl);
+    draw_detail_body(*sel);
+    const float e = anim_ease(fade_t0, 0.0f, 0.2f);
+    fx_end(dl, fx, e, (1.0f - e) * 8.0f * (ImGui::GetFontSize() / 17.0f));
+    ImGui::EndChild();
+
+    if (g.running) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
+        ImGui::TextUnformatted("Oyun açıkken değişiklik yapılamaz.");
+        ImGui::PopStyleColor();
+    }
+    if (ui::danger_button("Kaldır", !g.running)) {
+        ask_delete_mod(*sel);
+    }
+    ui::end_card();
+    if (g_disable_crashed) {
+        g_disable_crashed = false;
+        after_change(mgr::set_enabled(*g.game_dir, *sel, false), "Aç/Kapat");
+    } else if (g_file_action) {
+        const std::string error = mgr::set_file_enabled(*sel, g_file_action->rel, g_file_action->enable);
+        const fs::path flashed = g_file_action->rel;
+        g_file_action.reset();
+        rescan_mods(); // sel is gone after this
+        g.message = error;
+        if (error.empty()) {
+            g_flash_rel = flashed.native();
+            g_flash_t0 = ImGui::GetTime();
+        }
+    }
+}
+
+// The gap between list and detail: drag it to resize. The width is remembered in manager.ini.
+void divider(float width, float height, float detail_w, float lo, float hi)
+{
+    const float u = ImGui::GetFontSize() / 17.0f;
+    static float grab; // detail width + mouse x when the drag began
+    const float mouse = ImGui::GetIO().MousePos.x;
+    ImGui::InvisibleButton("##divider", ImVec2(width, height));
+    if (ImGui::IsItemActivated()) {
+        grab = detail_w + mouse;
+    }
+    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0)) {
+        g.detail_width = std::clamp(grab - mouse, lo, hi) / u;
+    }
+    if (ImGui::IsItemDeactivated()) {
+        save_settings();
+    }
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
+        const float x = (r0.x + r1.x) * 0.5f;
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(x, r0.y + 14 * u), ImVec2(x, r1.y - 14 * u), ui::col::accent, 2 * u);
+    }
+}
+
+} // namespace
+
+void draw_split(float height, void (*list)(float width, float height), void (*detail)(float height))
+{
+    const float u = ImGui::GetFontSize() / 17.0f;
+    const float gap = 12 * u;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    // 360 to 760 px, but never so wide that the list's columns are crushed.
+    const float lo = 360 * u, hi = std::max(lo, std::min(760 * u, avail - gap - 460 * u));
+    const float detail_w = std::clamp(g.detail_width > 0 ? g.detail_width * u : avail * 0.36f, lo, hi);
+    list(avail - detail_w - gap, height);
+    ImGui::SameLine(0, 0);
+    divider(gap, height, detail_w, lo, hi);
+    ImGui::SameLine(0, 0);
+    detail(height);
+}
+
+void draw_mods(float height)
+{
+    apply_mod_dialog();
+    draw_split(height, draw_mod_list, draw_detail);
+    draw_mod_dialogs();
+}

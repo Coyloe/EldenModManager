@@ -1,0 +1,169 @@
+#include "contract.h"
+#include "manager/core/manager_core.h"
+
+#include <fstream>
+#include <set>
+#include <sstream>
+
+namespace mgr {
+
+static std::vector<std::string_view> split_tabs(std::string_view line)
+{
+    std::vector<std::string_view> fields;
+    for (size_t start = 0;;) {
+        size_t tab = line.find('\t', start);
+        fields.push_back(line.substr(start, tab == std::string_view::npos ? std::string_view::npos : tab - start));
+        if (tab == std::string_view::npos) {
+            return fields;
+        }
+        start = tab + 1;
+    }
+}
+
+SessionLog parse_session_log(std::string_view text)
+{
+    SessionLog log;
+    for (size_t pos = 0; pos < text.size();) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string_view::npos) {
+            end = text.size();
+        }
+        std::string_view line = text.substr(pos, end - pos);
+        pos = end + 1;
+        if (!line.empty() && line.back() == '\r') {
+            line.remove_suffix(1);
+        }
+
+        auto f = split_tabs(line);
+        if (f.size() < 2) {
+            continue; // human-readable lines
+        }
+        std::string name(f[1]);
+        std::string detail = f.size() > 2 ? std::string(f[2]) : std::string();
+        if (f[0] == LOG_SESSION) {
+            log = SessionLog {}; // only the last session counts
+            log.present = true;
+            log.started = name;
+            log.version = detail;
+            log.game_version = f.size() > 3 ? std::string(f[3]) : std::string();
+        } else if (f[0] == LOG_HOOKFAIL) {
+            log.hook_failed[name] = detail;
+        } else if (f[0] == LOG_LOADED) {
+            log.loaded[name] = detail;
+        } else if (f[0] == LOG_FAILED) {
+            log.failed[name] = detail;
+        } else if (f[0] == LOG_FILES) {
+            log.files[name] = detail;
+        } else if (f[0] == LOG_CRASH && f.size() >= 5) {
+            log.crash = SessionLog::Crash { name == "-" ? "" : name, detail, std::string(f[3]), std::string(f[4]) };
+        }
+    }
+    return log;
+}
+
+std::string crash_code_text(const std::string& code)
+{
+    static const std::pair<uint32_t, const char*> known[] = {
+        { 0xC0000005, "bellek erişim hatası" },
+        { 0xC00000FD, "yığın taşması (sonsuz döngü ya da çok derin çağrı)" },
+        { 0xC0000094, "sıfıra bölme" },
+        { 0xC000001D, "geçersiz işlemci komutu" },
+        { 0xC0000409, "güvenlik denetimi: bellek taşması" },
+        { 0xC0000374, "bellek yığını bozuldu" },
+        { 0x80000003, "kesme noktası" },
+    };
+    const uint32_t v = (uint32_t)strtoul(code.c_str(), nullptr, 16);
+    for (const auto& [k, text] : known) {
+        if (k == v) {
+            return code + "  ·  " + text;
+        }
+    }
+    return code;
+}
+
+SessionLog read_session_log(const fs::path& game_dir)
+{
+    std::ifstream in(game_dir / L"mod_loader_log.txt", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    return parse_session_log(text.str());
+}
+
+static size_t count_files(const fs::path& dir)
+{
+    size_t n = 0;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+        n += it->is_regular_file(ec) ? 1 : 0;
+    }
+    return n;
+}
+
+std::vector<ModEntry> scan_mods(const fs::path& game_dir, const Ini& ini, const SessionLog& log)
+{
+    const fs::path mods_dir = game_dir / L"mods";
+    std::vector<ModEntry> out;
+    std::set<std::wstring> dll_stems;
+
+    for (const auto& d : list_dll_mods(mods_dir, ini)) {
+        ModEntry e { d.name, ModKind::Dll, d.path, !d.disabled, d.order, 0, LastSession::NotSeen, {} };
+        if (e.enabled && log.loaded.count(d.name)) {
+            e.last = LastSession::Loaded;
+        } else if (e.enabled && log.failed.count(d.name)) {
+            e.last = LastSession::Failed;
+            e.last_detail = log.failed.at(d.name);
+        }
+        out.push_back(std::move(e));
+        dll_stems.insert(normalize_rel(d.path.stem().native()));
+    }
+
+    // Candidates in loader priority order. With a [files] list, folders missing from it come last, inactive.
+    struct Candidate {
+        std::string name;
+        fs::path path;
+        bool listed;
+    };
+    std::vector<Candidate> candidates;
+    std::set<std::wstring> listed_paths;
+    const bool has_list = ini.count("files") && !ini.at("files").empty();
+    if (has_list) {
+        for (const auto& [name, value] : ini.at("files")) {
+            fs::path p = wide(value);
+            p = p.is_absolute() ? p : game_dir / p;
+            candidates.push_back({ name, p, true });
+            listed_paths.insert(normalize_rel(p.native()));
+        }
+    }
+    std::vector<fs::path> folders;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(mods_dir, ec)) {
+        if (e.is_directory() && !dll_stems.count(normalize_rel(e.path().filename().native()))) {
+            folders.push_back(e.path());
+        }
+    }
+    std::sort(folders.begin(), folders.end());
+    for (const auto& f : folders) {
+        if (!listed_paths.count(normalize_rel(f.native()))) {
+            candidates.push_back({ u8(f.filename().native()), f, !has_list });
+        }
+    }
+
+    for (size_t i = 0; i < candidates.size(); ++i) {
+        const auto& c = candidates[i];
+        ModEntry e { c.name, ModKind::Files, c.path, c.listed && !is_disabled(ini, c.name), (long long)i,
+            count_files(c.path), LastSession::NotSeen, {} };
+        if (e.enabled && log.failed.count(c.name)) { // a DLL from its dll\ folder did not load
+            e.last = LastSession::Failed;
+            e.last_detail = log.failed.at(c.name);
+        } else if (e.enabled && log.files.count(c.name)) {
+            e.last = LastSession::Loaded;
+        }
+        if (const std::string* s = ini_get(ini, "savefile", c.name); s && is_save_name(*s)) {
+            e.savefile = *s;
+        }
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
+} // namespace mgr

@@ -1,0 +1,726 @@
+// Frame layout: header (brand, page titles) / page (title, four status cards, content) / footer (game state, Add, Launch).
+#define IMGUI_DEFINE_MATH_OPERATORS
+#include "app_state.h"
+#include "host.h"
+#include "model_gpu.h"
+#include "shell.h"
+#include "theme.h"
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstdio>
+#include <atomic>
+#include <fstream>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <imgui.h>
+
+AppState g;
+
+// Upper case with Turkish i/ı: the display serif draws lower case as small capitals, so "EAC kapalı" would mix sizes,
+// and a small capital "i" loses its dot. For Turkish text only, never for mod or item names.
+std::string upper_tr(const std::string& s)
+{
+    std::wstring w = wide(s);
+    for (auto& c : w) {
+        c = c == L'i' ? L'İ' : c == L'ı' ? L'I' : c;
+    }
+    CharUpperBuffW(w.data(), (DWORD)w.size());
+    return u8(w);
+}
+
+namespace {
+
+bool is_game_dir(const fs::path& dir)
+{
+    std::error_code ec;
+    return fs::exists(dir / L"eldenring.exe", ec);
+}
+
+// What the once-a-second check learns from the system: is the game running, the exe's version, the loader and EAC
+// state. Reading these touches the disk and the process list (about 10 ms), so a worker does it and the frame only
+// applies the finished answer; a frame never waits on it.
+struct Probe {
+    bool running = false, has_version = false;
+    std::string game_version, exe_version;
+    decltype(g.loader) loader {};
+    decltype(g.eac) eac {};
+};
+
+Probe probe_system(const std::optional<fs::path>& dir, uint64_t bundled)
+{
+    Probe p;
+    p.running = mgr::is_game_running();
+    if (!dir) {
+        return p;
+    }
+    if (auto v = mgr::read_file_version(*dir / L"eldenring.exe"); v && v->version) {
+        p.has_version = true;
+        p.game_version = mgr::game_version(v->version);
+        p.exe_version = mgr::version_string(v->version);
+    }
+    p.loader = mgr::loader_state(*dir, bundled);
+    p.eac = mgr::eac_state(*dir);
+    return p;
+}
+
+void apply_probe(const Probe& p)
+{
+    if (g.running && !p.running && host_in_tray()) { // the game closed: the window comes back from the tray
+        host_from_tray();
+    }
+    g.running = p.running;
+    if (!g.game_dir) {
+        return;
+    }
+    // A failed read (exe being replaced by a Steam update) keeps the last good value.
+    if (p.has_version) {
+        g.game_version = p.game_version;
+        g.game_exe_version = p.exe_version;
+    } else if (g.game_version.empty()) {
+        g.game_version = "bilinmiyor";
+    }
+    g.loader = p.loader;
+    g.eac = p.eac;
+}
+
+std::mutex g_probe_mutex;
+std::optional<Probe> g_probe_ready;
+std::atomic<bool> g_probe_busy { false };
+
+void refresh(bool now = false)
+{
+    if (now) {
+        apply_probe(probe_system(g.game_dir, g.bundled_version));
+    } else {
+        std::optional<Probe> done;
+        {
+            std::lock_guard lock(g_probe_mutex);
+            done.swap(g_probe_ready);
+        }
+        if (done) {
+            apply_probe(*done);
+        }
+        if (!g_probe_busy.exchange(true)) {
+            std::thread([dir = g.game_dir, bundled = g.bundled_version] {
+                Probe p = probe_system(dir, bundled);
+                std::lock_guard lock(g_probe_mutex);
+                g_probe_ready = std::move(p);
+                g_probe_busy = false;
+            }).detach();
+        }
+    }
+    if (!g.game_dir) {
+        return;
+    }
+    rescan_mods_if_changed();
+    if (g.tab == TabOther) {
+        rescan_external(); // shortcut: full rescan each second while visible; the folder holds ~20 files
+    }
+    if (g.tab == TabSaves) {
+        rescan_saves(); // a few folders and small info.ini files
+    }
+}
+
+// Why the loader is off: the Anti-cheat Toggler renamed it, or EAC is on.
+std::string missing_detail(const std::string& bundled)
+{
+    std::error_code ec;
+    if (fs::exists(*g.game_dir / L"_dinput8.dll", ec)) {
+        return "Anti-cheat Toggler kapatmış (_dinput8.dll)";
+    }
+    if (fs::exists(*g.game_dir / L"dinput8.dll.disabled", ec)) {
+        return "EAC açık olduğu için kapalı";
+    }
+    return "Modlar yüklenmez  ·  paket: " + bundled;
+}
+
+// One slot of the status strip: a small tracked label, the value with its state diamond, a quiet detail line.
+void slot_text(const char* label, ui::Tone tone, const std::string& value, const std::string& detail, float width)
+{
+    ImFont* sf = ui::small_font();
+    ui::tracked_text(ImGui::GetWindowDrawList(), sf, sf->FontSize * 0.88f, ImGui::GetCursorScreenPos(), ui::col::text2, upper_tr(label).c_str(), 1.6f);
+    ImGui::Dummy(ImVec2(width, sf->FontSize * 1.15f));
+    ImGui::PushFont(ui::value_font());
+    ui::dot(tone);
+    ImGui::SameLine();
+    ImGui::TextUnformatted(value.c_str());
+    ImGui::PopFont();
+    ImGui::PushFont(ui::small_font());
+    ui::text2_clipped(detail, width);
+    ImGui::PopFont();
+}
+
+// The four states of the game as one engraved strip: hairlines above and below, four slots divided by thin gold-grey
+// rules; no boxes. The state's colour lives only in its diamond and value.
+void draw_status_cards()
+{
+    const float u = ImGui::GetFontSize() / 17.0f;
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
+    const float slot = w / 4.0f, h = ImGui::GetFrameHeight() * 2.9f, pad = 18 * u;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImU32 line = ui::with_alpha(ui::col::frame, 0.6f);
+    dl->AddRectFilledMultiColor(p0, ImVec2(p0.x + w * 0.5f, p0.y + 1), 0, line, line, 0);
+    dl->AddRectFilledMultiColor(ImVec2(p0.x + w * 0.5f, p0.y), ImVec2(p0.x + w, p0.y + 1), line, 0, 0, line);
+    dl->AddRectFilledMultiColor(ImVec2(p0.x, p0.y + h), ImVec2(p0.x + w * 0.5f, p0.y + h + 1), 0, line, line, 0);
+    dl->AddRectFilledMultiColor(ImVec2(p0.x + w * 0.5f, p0.y + h), ImVec2(p0.x + w, p0.y + h + 1), line, 0, 0, line);
+    for (int i = 1; i < 4; ++i) {
+        dl->AddLine(ImVec2(p0.x + slot * i, p0.y + 10 * u), ImVec2(p0.x + slot * i, p0.y + h - 10 * u), ui::with_alpha(ui::col::frame, 0.35f));
+    }
+    auto at = [&](int i) {
+        ImGui::SetCursorScreenPos(ImVec2(p0.x + slot * i + pad, p0.y + 9 * u));
+        ImGui::PushID(i);
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * ui::reveal(i));
+        ImGui::BeginGroup();
+    };
+    auto done = [&] {
+        ImGui::EndGroup();
+        ImGui::PopStyleVar();
+        ImGui::PopID();
+    };
+    const float tw = slot - pad * 2;
+    const auto hovered = [&](int i) {
+        return ImGui::IsMouseHoveringRect(ImVec2(p0.x + slot * i, p0.y), ImVec2(p0.x + slot * (i + 1), p0.y + h));
+    };
+
+    const ui::Tone game_tone = g.running ? ui::Tone::Green : ui::Tone::Grey;
+    at(0);
+    slot_text("Oyun", game_tone, g.running ? "Çalışıyor" : "Kapalı",
+        "Sürüm " + g.game_version + (g.running ? "  ·  değişiklikler kilitli" : ""), tw);
+    done();
+    if (!g.game_exe_version.empty() && hovered(0)) {
+        ImGui::SetTooltip("Oyunun gösterdiği sürüm %s  ·  eldenring.exe %s", g.game_version.c_str(), g.game_exe_version.c_str());
+    }
+
+    const ui::Tone loader_tone = g.loader == mgr::LoaderState::Installed ? ui::Tone::Green
+        : g.loader == mgr::LoaderState::Outdated                         ? ui::Tone::Orange
+                                                                         : ui::Tone::Red;
+    at(1);
+    const auto v = mgr::read_file_version(*g.game_dir / L"dinput8.dll");
+    const std::string installed = v ? mgr::version_string(v->version) : "";
+    const std::string bundled = g.bundled_version ? mgr::version_string(g.bundled_version) : "yok";
+    switch (g.loader) {
+    case mgr::LoaderState::Installed: slot_text("Loader", ui::Tone::Green, "Kurulu", installed, tw); break;
+    case mgr::LoaderState::Outdated: slot_text("Loader", ui::Tone::Orange, "Eski", installed + "  ·  yeni: " + bundled, tw); break;
+    case mgr::LoaderState::Missing: slot_text("Loader", ui::Tone::Red, "Kurulu değil", missing_detail(bundled), tw); break;
+    case mgr::LoaderState::Foreign: slot_text("Loader", ui::Tone::Red, "Başka bir dinput8.dll", "Başka bir modun dosyası", tw); break;
+    }
+    done();
+    if (g.loader != mgr::LoaderState::Installed && g.bundled_version && g.eac.state != mgr::EacState::On) { // the action sits at the slot's right
+        ImGui::SetCursorScreenPos(ImVec2(p0.x + slot * 2 - pad - 84 * u, p0.y + 9 * u));
+        ImGui::PushID(1);
+        draw_loader_action();
+        ImGui::PopID();
+    }
+
+    const ui::Tone eac_tone = g.eac.state == mgr::EacState::On ? ui::Tone::Green
+        : g.eac.state == mgr::EacState::Broken                 ? ui::Tone::Red
+                                                               : ui::Tone::Grey;
+    at(2);
+    switch (g.eac.state) {
+    case mgr::EacState::On: slot_text("Anti-cheat", ui::Tone::Green, "EAC açık", "Çevrimiçi oynanır, modlar yüklenmez", tw); break;
+    case mgr::EacState::Off: slot_text("Anti-cheat", ui::Tone::Grey, "EAC kapalı", "Çevrimdışı oynanır, modlar aktif edilebilir", tw); break;
+    case mgr::EacState::Broken: slot_text("Anti-cheat", ui::Tone::Red, "Bozuk", "Ayrıntı için üzerine gel", tw); break;
+    }
+    done();
+    (void)eac_tone;
+    if (g.eac.state == mgr::EacState::Broken && hovered(2)) {
+        ImGui::SetTooltip("%s", g.eac.detail.c_str());
+    }
+    ImGui::SetCursorScreenPos(ImVec2(p0.x + slot * 3 - pad - ImGui::GetFrameHeight() * 0.82f * 1.65f, p0.y + 9 * u)); // switch at the slot's right
+    draw_eac_toggle();
+
+    at(3);
+    const ui::Tone session_tone = g.log.crash || (g.log.present && !g.log.failed.empty()) ? ui::Tone::Red
+        : g.log.present && !g.log.hook_failed.empty()                                     ? ui::Tone::Orange
+        : g.log.present                                                                   ? ui::Tone::Green
+                                                                                          : ui::Tone::Grey;
+    (void)session_tone;
+    if (g.log.crash) {
+        const auto& c = *g.log.crash;
+        slot_text("Son oturum", ui::Tone::Red, "Oyun çöktü",
+            c.mod.empty() ? "Bir moda bağlanamadı  ·  ayrıntı için üzerine gel" : "Muhtemel sebep: " + c.mod, tw);
+        done();
+        if (hovered(3)) {
+            ImGui::SetTooltip("%s", (g.log.started + "\n" + mgr::crash_code_text(c.code) + "  ·  " + c.module + "\n"
+                + (c.mod.empty() ? "Oyun çöktü; bir moda bağlanamadı (oyunun kendisi ya da DLL olmayan bir mod olabilir).\n"
+                                 : "Çökme " + c.mod + " DLL modunun kodunda ya da onun çağrısı sırasında oldu.\n")
+                + "DLL olmayan modlar kod çalıştırmadığı için sebep olarak gösterilemez.").c_str());
+        }
+    } else if (g.log.present && !g.log.hook_failed.empty()) {
+        slot_text("Son oturum", ui::Tone::Orange, "Dosya modları çalışmamış olabilir", "Oyun güncellenmiş olabilir  ·  Günlük sekmesine bak", tw);
+        done();
+    } else if (g.log.present) {
+        const std::string counts = std::to_string(g.log.loaded.size() + g.log.files.size()) + " mod yüklendi, "
+            + std::to_string(g.log.failed.size()) + " hata";
+        slot_text("Son oturum", g.log.failed.empty() ? ui::Tone::Green : ui::Tone::Red, g.log.started, counts, tw);
+        done();
+    } else {
+        slot_text("Son oturum", ui::Tone::Grey, "Henüz yok", "Oyun bu loader ile hiç açılmadı", tw);
+        done();
+    }
+    ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + h + 1));
+    ImGui::Dummy(ImVec2(w, 0));
+}
+
+// Page head: the page name large in the serif, a quiet subtitle, then a 1px gold rule fading out across 60% of the
+// page; Yenile and the folder on the right.
+void draw_page_title(const char* name, const std::string& subtitle, bool actions)
+{
+    const float u = ImGui::GetFontSize() / 17.0f;
+    const ImVec2 p = ImGui::GetCursorPos();
+    // The open page is already named by the lit title above, so the head is only its one-line subtitle.
+    (void)name;
+    const float th = ImGui::GetFrameHeight();
+    ImGui::SetCursorPosY(p.y + (th - ImGui::GetTextLineHeight()) * 0.5f);
+    ImGui::PushFont(ui::small_font());
+    ui::text2(subtitle.c_str());
+    ImGui::PopFont();
+    ImGui::SetCursorPosY(p.y + th + 10 * u);
+    const ImVec2 after = ImGui::GetCursorPos();
+    if (actions) {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float folder_w = ImGui::CalcTextSize("Mod klasörünü aç").x + st.FramePadding.x * 2;
+        const float refresh_w = ImGui::CalcTextSize("Yenile").x + st.FramePadding.x * 2;
+        const bool hunt = g.tab == TabMods;
+        const float hunt_w = hunt ? ImGui::CalcTextSize("Çökmeyi bul").x + st.FramePadding.x * 2 + st.ItemSpacing.x : 0.0f;
+        const float y = p.y + (th - ImGui::GetFrameHeight()) * 0.5f;
+        ImGui::SetCursorPos(ImVec2(ImGui::GetWindowContentRegionMax().x - folder_w - refresh_w - hunt_w - st.ItemSpacing.x, y));
+        if (hunt) {
+            if (ui::button("Çökmeyi bul", !g.running)) {
+                crash_hunt_start();
+            }
+            ImGui::SetItemTooltip("Oyunu çökerten modu bulur: modların yarısını kapatıp dener, her turda sonucu sorar.");
+            ImGui::SameLine();
+            ImGui::SetCursorPosY(y);
+        }
+        if (ui::button("Yenile")) { // mods copied into mods\ by hand, inside an existing folder, change no stamp we watch
+            refresh_clicked();
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            ImGui::SetTooltip("Mod klasörünü yeniden tarar (elle eklenen ya da silinen modlar için).");
+        }
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(y);
+        if (ui::button("Mod klasörünü aç")) {
+            open_mods_folder();
+        }
+    }
+    ImGui::SetCursorPos(after);
+    ImGui::Dummy(ImVec2(0, 4 * u));
+}
+
+// Toast, bottom-right: drifts in from the right (280 ms), stays 5 s (hover pauses the
+// clock, a thin gold bar shows what is left), fades out over 200 ms. Click it or its X to close at once.
+void draw_toast()
+{
+    static std::string shown;
+    static float age = 0, out = -1; // seconds shown; seconds since closing began (-1: not closing)
+    if (g.message.empty()) {
+        shown.clear();
+        return;
+    }
+    if (g.message != shown) { // a new message restarts the toast
+        shown = g.message;
+        age = 0;
+        out = -1;
+    }
+    const float u = ImGui::GetFontSize() / 17.0f;
+    const float dt = ImGui::GetIO().DeltaTime;
+    const bool moves = ui::animations;
+    const float in_t = moves ? std::min(1.0f, age / 0.28f) : 1.0f;
+    const float slide = 1.0f - std::pow(1.0f - in_t, 3.0f); // ease-out-cubic: a drift, no bounce
+    const float out_k = out < 0 ? 1.0f : moves ? std::max(0.0f, 1.0f - out / 0.2f) : 0.0f;
+    const float alpha = std::min(in_t * 2.0f, 1.0f) * out_k;
+
+    const float w = 380 * u, margin = 20 * u, pad = 16 * u;
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(disp.x - margin + (1.0f - slide) * (w + margin), disp.y - margin), ImGuiCond_Always, ImVec2(1, 1));
+    ImGui::SetNextWindowSize(ImVec2(w, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad + 6 * u, pad));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+    ImGui::Begin("##toast", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
+        | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_AlwaysAutoResize);
+    const ImVec2 p0 = ImGui::GetWindowPos(), p1 = p0 + ImGui::GetWindowSize();
+    const float r = 10 * u;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ui::glow(dl, p0, p1, IM_COL32(0, 0, 0, 255), 1.6f * alpha, 0);
+    ui::frame_box(dl, p0, p1, alpha, 0.55f); // the same engraved panel as the page, warmed
+    ui::diamond(dl, ImVec2(p0.x + 12 * u, p0.y + pad + ImGui::GetFontSize() * 0.5f), 3.5f * u, ui::with_alpha(ui::col::accent_hot, alpha));
+
+    const float xs = 9 * u; // close X, top-right
+    const ImVec2 xc(p1.x - pad - xs * 0.5f, p0.y + pad + ImGui::GetFontSize() * 0.5f);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - pad * 2 - 6 * u - xs * 2.5f);
+    ImGui::TextUnformatted(g.message.c_str());
+    ImGui::PopTextWrapPos();
+    const bool hovered = ImGui::IsWindowHovered();
+    const ImU32 xcol = hovered ? ui::col::text : ui::col::text2;
+    dl->AddLine(xc - ImVec2(xs, xs) * 0.5f, xc + ImVec2(xs, xs) * 0.5f, xcol, 1.5f * u);
+    dl->AddLine(xc + ImVec2(-xs, xs) * 0.5f, xc + ImVec2(xs, -xs) * 0.5f, xcol, 1.5f * u);
+
+    const float life = 5.0f;
+    const float left = std::clamp(1.0f - (age - 0.28f) / life, 0.0f, 1.0f);
+    const float bar_w = (p1.x - p0.x - r * 2) * left;
+    dl->AddRectFilled(ImVec2(p0.x + r, p1.y - 4 * u), ImVec2(p0.x + r + bar_w, p1.y - 3 * u),
+        ui::with_alpha(ui::col::accent, 0.6f * alpha));
+    if (hovered) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    }
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && out < 0) {
+        out = 0;
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+
+    if (!hovered || age < 0.28f) {
+        age += dt;
+    }
+    if (out < 0 && age > 0.28f + life) {
+        out = 0;
+    }
+    if (out >= 0) {
+        out += dt;
+        if (out_k <= 0.0f) {
+            g.message.clear();
+        }
+    }
+}
+
+void draw_no_game()
+{
+    ImGui::Dummy(ImVec2(0, ImGui::GetFrameHeight()));
+    ui::begin_card("no_game", ImVec2(0, 0), true);
+    ImGui::TextUnformatted("ELDEN RING bulunamadı");
+    ui::text2("Steam kütüphanelerinde eldenring.exe yok. Oyunun Game klasörünü seç.");
+    if (ui::primary_button("Klasör seç")) {
+        choose_game_dir();
+    }
+    ui::end_card();
+}
+
+} // namespace
+
+void save_settings()
+{
+    std::ofstream(g.settings) << "[manager]\ngame_dir = " << (g.game_dir ? u8(g.game_dir->native()) : "")
+                              << "\nauto_backup = " << (g.auto_backup ? 1 : 0)
+                              << "\ndetail_width = " << (int)g.detail_width
+                              << "\ntext_size = " << g.text_size
+                              << "\nafter_launch = " << g.after_launch
+                              << "\nconfirm_delete = " << (g.confirm_delete ? 1 : 0)
+                              << "\nbackup_keep = " << g.backup_keep
+                              << "\nupdate_repo = " << g.update_repo
+                              << "\ncoop_check = " << (g.coop_check ? 1 : 0)
+                              << "\nguide_done = " << (g.guide_done ? 1 : 0)
+                              << "\nanimations = " << (ui::animations ? 1 : 0) << "\n";
+}
+
+void draw_empty_state(float height, const char* title, const std::string& sentence, const std::vector<std::string>& rows)
+{
+    const float line = ImGui::GetTextLineHeightWithSpacing();
+    const float mark = ImGui::GetFontSize() * 3.2f;
+    const float block_h = mark + line * (4.0f + 2.0f * (float)rows.size()); // rows may wrap to two lines
+    const float block_w = ImGui::GetContentRegionAvail().x;
+    const float x0 = ImGui::GetCursorPosX();
+    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), (height - block_h) * 0.45f));
+    ImGui::SetCursorPosX(x0 + (block_w - mark) * 0.5f);
+    ui::app_mark(mark, 0.4f);
+    ImGui::Dummy(ImVec2(0, line * 0.3f));
+    ImGui::PushFont(ui::title_font());
+    const std::string heading = std::string(title);
+    ImGui::SetCursorPosX(x0 + std::max(0.f, (block_w - ImGui::CalcTextSize(heading.c_str()).x) * 0.5f));
+    ImGui::TextUnformatted(heading.c_str());
+    ImGui::PopFont();
+    ImGui::SetCursorPosX(x0 + std::max(0.f, (block_w - ImGui::CalcTextSize(sentence.c_str()).x) * 0.5f));
+    ImGui::PushTextWrapPos(0);
+    ui::text2(sentence.c_str());
+    ImGui::PopTextWrapPos();
+    if (rows.empty()) {
+        return;
+    }
+    ImGui::Dummy(ImVec2(0, line * 0.6f));
+    float rows_w = 0;
+    for (const auto& r : rows) {
+        rows_w = std::max(rows_w, ImGui::CalcTextSize(r.c_str()).x);
+    }
+    rows_w = std::min(rows_w, block_w - ImGui::GetFontSize() * 2.0f); // longer rows wrap inside the panel
+    const float rx = x0 + std::max(0.f, (block_w - rows_w - ImGui::GetFontSize()) * 0.5f);
+    for (const auto& r : rows) {
+        ImGui::SetCursorPosX(rx);
+        ui::dot(ui::Tone::Green);
+        ImGui::SameLine();
+        ImGui::PushTextWrapPos(ImGui::GetCursorScreenPos().x - ImGui::GetWindowPos().x + rows_w);
+        ImGui::TextUnformatted(r.c_str());
+        ImGui::PopTextWrapPos();
+    }
+}
+
+void choose_game_dir()
+{
+    auto picked = pick_paths(true, L"ELDEN RING\\Game klasörünü seç");
+    if (picked.empty()) {
+        return;
+    }
+    fs::path dir = picked[0];
+    // Accept the "ELDEN RING" folder too: the exe lives in its Game subfolder.
+    if (!is_game_dir(dir) && is_game_dir(dir / L"Game")) {
+        dir /= L"Game";
+    }
+    if (!is_game_dir(dir)) {
+        g.message = "Seçilen klasörde eldenring.exe yok.";
+        return;
+    }
+    g.game_dir = dir;
+    g.message.clear();
+    save_settings();
+    rescan_mods();
+    refresh(true);
+}
+
+void app_init(HWND hwnd)
+{
+    g.hwnd = hwnd;
+    model_gpu_warm();
+    wchar_t buf[MAX_PATH * 2];
+    GetModuleFileNameW(nullptr, buf, (DWORD)std::size(buf));
+    g.exe_dir = fs::path(buf).parent_path();
+    g.settings = g.exe_dir / L"manager.ini";
+
+    auto bundled = mgr::read_file_version(g.exe_dir / L"dinput8.dll");
+    g.bundled_version = bundled && bundled->product == L"Elden Mod Loader" ? bundled->version : 0;
+
+    // Saved choice first, then Steam.
+    const Ini ini = read_ini(g.settings);
+    if (const auto* saved = ini_get(ini, "manager", "game_dir"); saved && is_game_dir(wide(*saved))) {
+        g.game_dir = fs::path(wide(*saved));
+    } else {
+        g.game_dir = mgr::find_game_dir();
+    }
+    if (const auto* v = ini_get(ini, "manager", "auto_backup")) {
+        g.auto_backup = *v == "1";
+    }
+    if (const auto* v = ini_get(ini, "manager", "coop_check")) {
+        g.coop_check = *v != "0";
+    }
+    if (const auto* v = ini_get(ini, "manager", "detail_width")) {
+        const int w = atoi(v->c_str());
+        g.detail_width = w > 0 ? (float)std::clamp(w, 360, 760) : 0.0f;
+    }
+    if (const auto* v = ini_get(ini, "manager", "text_size")) {
+        const int size = atoi(v->c_str());
+        g.text_size = size == 90 || size == 115 ? size : 100;
+        set_text_scale(g.text_size / 100.0f);
+    }
+    if (const auto* v = ini_get(ini, "manager", "after_launch")) {
+        g.after_launch = std::clamp(atoi(v->c_str()), 0, 3);
+    }
+    if (const auto* v = ini_get(ini, "manager", "update_repo")) {
+        g.update_repo = *v;
+    }
+    if (const auto* v = ini_get(ini, "manager", "guide_done")) {
+        g.guide_done = *v == "1";
+    }
+    if (const auto* v = ini_get(ini, "manager", "confirm_delete")) {
+        g.confirm_delete = *v != "0";
+    }
+    if (const auto* v = ini_get(ini, "manager", "backup_keep")) {
+        g.backup_keep = std::clamp(atoi(v->c_str()), 3, 20);
+    }
+    if (const auto* v = ini_get(ini, "manager", "animations")) {
+        ui::animations = *v != "0";
+    }
+    // %APPDATA% from the environment, so tests can point the manager at a fake one.
+    if (DWORD n = GetEnvironmentVariableW(L"APPDATA", buf, (DWORD)std::size(buf)); n && n < std::size(buf)) {
+        g.save_root = fs::path(buf) / L"EldenRing";
+        g.backups_root = fs::path(buf) / L"EldenModManager" / L"save_backups";
+        g.previews_dir = fs::path(buf) / L"EldenModManager" / L"previews";
+        g.library_file = fs::path(buf) / L"EldenModManager" / L"library.ini";
+        g.library = mgr::load_library(g.library_file);
+    }
+    rescan_saves();
+    rescan_mods();
+    refresh(true);
+    crash_hunt_resume();
+}
+
+void app_drop(const std::vector<std::wstring>& paths)
+{
+    g.drag_over = false;
+    install_paths(std::vector<fs::path>(paths.begin(), paths.end()));
+}
+
+void app_drag_over(bool over)
+{
+    g.drag_over = over;
+}
+
+bool want_search_focus = false;
+
+void refresh_clicked()
+{
+    release_preview();
+    coop_reload();
+    rescan_mods();
+    if (g.tab == TabOther) {
+        rescan_external();
+    } else if (g.tab == TabSaves) {
+        rescan_saves();
+    }
+    g.message = "Liste yenilendi, " + std::to_string(g.mods.size()) + " mod bulundu.";
+}
+
+// Ctrl+1..7 tabs, Ctrl+F search, F5 refresh. Ignored while a popup is open or text is being typed (except Ctrl+F).
+static void handle_shortcuts()
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+        return;
+    }
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false) && (g.tab == TabMods || g.tab == TabItems)) {
+        want_search_focus = true;
+    }
+    if (io.WantTextInput) {
+        return;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
+        refresh_clicked();
+    }
+    if (io.KeyCtrl) {
+        for (int i = 0; i < 7; ++i) {
+            if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + i), false) && g.tab != i) {
+                open_tab(i);
+            }
+        }
+    }
+}
+
+void app_frame()
+{
+    handle_shortcuts();
+    const ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::GetTime() >= g.next_refresh) {
+        refresh();
+        g.next_refresh = ImGui::GetTime() + 1.0;
+    }
+
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
+        | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    ImGui::PopStyleVar();
+
+    const float u = ImGui::GetFontSize() / 17.0f;
+    draw_backdrop();
+    const float head = draw_header();
+    const float foot = footer_height();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36 * u, 14 * u));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+    ImGui::BeginChild("page", ImVec2(0, ImGui::GetContentRegionAvail().y - foot), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+
+    // Page switch: the old page drifts a little way off in the direction the tabs lie and dims out under a veil of the
+    // ground colour (110 ms); the new page then slides in from that side and rises, ease-out-quint, while the veil
+    // lifts off it faster than it settles (360 ms). The page moves as one piece: it is drawn inside a child that is
+    // shifted, so widths do not change on the way.
+    static int shown_tab = -1, from_tab = -1;
+    static double switched = -10;
+    static float side = 1.0f;
+    const double now = ImGui::GetTime();
+    if (shown_tab != g.tab) {
+        if (shown_tab != -1 && ui::animations) {
+            from_tab = shown_tab;
+            switched = now;
+            side = g.tab > shown_tab ? 1.0f : -1.0f;
+            ui::reveal_restart();
+        }
+        shown_tab = g.tab;
+    }
+    const float since = (float)(now - switched);
+    const bool leaving = false;
+    float fade = 1.0f, dx = 0.0f, rise = 0.0f;
+    if (leaving) {
+        const float t = since / 0.11f;
+        fade = 1.0f - t;
+        dx = -side * 22.0f * t * t;
+    } else if (since < 0.30f) {
+        const float t = since / 0.30f;
+        fade = 1.0f - std::pow(1.0f - t, 3.0f);
+        rise = 6.0f * (1.0f - fade);
+    }
+    const int want_tab = g.tab;
+    if (leaving) {
+        g.tab = from_tab; // draw the old page while it dims
+    }
+    const ImVec2 page0 = ImGui::GetWindowPos(), page1 = page0 + ImGui::GetWindowSize();
+    const ImVec2 room = ImGui::GetContentRegionAvail();
+    ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + std::floor(dx * u), ImGui::GetCursorPosY() + std::floor(rise * u)));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+    ImGui::BeginChild("slide", room, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleColor();
+
+    if (!g.game_dir) {
+        draw_page_title("Kurulum", "Oyun klasörünü seç", false);
+        draw_no_game();
+    } else {
+        const char* titles[] = { "Modlarım", "Harici Modlar", "Kayıtlar", "Eşya Ver", "Co-op", "Günlük", "Ayarlar" };
+        int on = 0;
+        for (const auto& m : g.mods) {
+            on += m.enabled ? 1 : 0;
+        }
+        const std::string subtitles[] = { std::to_string(g.mods.size()) + " mod  ·  " + std::to_string(on) + " açık",
+            "Loader dışından kurulan modlar", "Kayıt dosyaları ve yedekler", "Açık oyundaki karakterine eşya ver",
+            "Seamless Co-op şifresi ve ayarları", "Son oyun oturumunun kaydı", "Görünüm, davranış, yedekler ve profiller" };
+        const bool settings = g.tab == TabSettings || g.tab == TabCoop; // no mod folder buttons or status cards there
+        draw_page_title(titles[g.tab], subtitles[g.tab], !settings);
+        if (!settings) {
+            draw_status_cards();
+            ImGui::Dummy(ImVec2(0, 8 * u));
+        }
+        const float h = ImGui::GetContentRegionAvail().y;
+        switch (g.tab) {
+        case TabMods: draw_mods(h); break;
+        case TabOther: draw_other_mods(h); break;
+        case TabSaves: draw_saves(h); break;
+        case TabItems: draw_items(h); break;
+        case TabCoop: draw_coop(h); break;
+        case TabLog: draw_log(h); break;
+        case TabSettings: draw_settings(h); break;
+        }
+    }
+    if (leaving && g.tab == from_tab) {
+        g.tab = want_tab;
+    }
+    ImGui::EndChild(); // slide
+    if (fade < 0.999f) { // over the page's cards too (they are child windows), only while it changes
+        draw_page_veil(page0, page1, 1.0f - fade);
+    }
+    ImGui::EndChild();
+    draw_footer(foot);
+    (void)head;
+
+    draw_drop_overlay();
+    draw_install_progress();
+    updates_poll();
+    self_update_poll();
+    coop_update_poll();
+    draw_modals();
+    draw_crash_hunt();
+    draw_guide();
+    draw_eac_modal();
+    ImGui::End();
+    draw_toast();
+    draw_easter_egg();
+    // Opening: the whole window rises out of the dark over 0.7 s, like a menu fading in.
+    const float opening = ui::animations ? 1.0f - std::clamp((float)ImGui::GetTime() / 0.7f, 0.0f, 1.0f) : 0.0f;
+    if (opening > 0.0f) {
+        draw_page_veil(ImVec2(0, 0), io.DisplaySize, opening * opening);
+    }
+}

@@ -1,0 +1,137 @@
+// Anti-cheat card switch and the "turn EAC on" confirmation (spec/SPEC-delta-v3.md §1).
+// Turning EAC on first disables active DLL mods (V2 .disabled path); if anything fails, those mods are turned back on.
+#include "app_state.h"
+#include "theme.h"
+
+#include <algorithm>
+#include <imgui.h>
+
+namespace {
+
+bool g_ask_on = false;
+ULONGLONG g_quiet_until = 0; // the switch ignores clicks until then (a double click, or one queued during a slow change)
+std::vector<mgr::ExternalMod> g_mods_to_disable;
+
+fs::path stub()
+{
+    return g.exe_dir / L"eac_off_stub.exe";
+}
+
+// Left to the Anti-cheat Toggler: set_eac renames its unversioned winhttp.dll to _winhttp.dll itself (a .disabled one
+// would break it), and a "_X.dll" is a mod the Toggler already turned off; it does not load.
+bool is_toggler_file(const mgr::ExternalMod& m)
+{
+    for (const auto& f : m.files) {
+        const std::wstring name = f.filename().native();
+        if (f.extension() == L".dll" && name[0] == L'_') {
+            return true;
+        }
+        if (_wcsicmp(name.c_str(), L"winhttp.dll") == 0 && !mgr::read_file_version(f)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// DLL mods that must not load under EAC. The Anti-cheat Toggler's own files are handled by set_eac itself.
+std::vector<mgr::ExternalMod> active_dll_mods()
+{
+    std::vector<mgr::ExternalMod> out;
+    for (auto& m : mgr::scan_external(*g.game_dir)) {
+        // Libraries (XeSS, FidelityFX...) are only loaded by another mod, never by the game itself: left alone.
+        const bool dll = m.kind == mgr::ExternalKind::Tool || m.kind == mgr::ExternalKind::UnknownDll;
+        if (m.enabled && dll && m.name != "Anti-cheat Toggler" && !is_toggler_file(m)) {
+            out.push_back(std::move(m));
+        }
+    }
+    return out;
+}
+
+void after_eac(const std::string& err, const char* done)
+{
+    g.message = err.empty() ? done : "EAC değiştirilemedi: " + err;
+    g.eac = mgr::eac_state(*g.game_dir);
+    g.loader = mgr::loader_state(*g.game_dir, g.bundled_version);
+    rescan_external();
+    g_quiet_until = GetTickCount64() + 1000; // wall clock, taken after the (possibly slow) file work
+}
+
+void restore_mods(const std::vector<std::string>& names)
+{
+    for (const auto& m : mgr::scan_external(*g.game_dir)) {
+        if (!m.enabled && std::find(names.begin(), names.end(), m.name) != names.end()) {
+            mgr::set_external_enabled(*g.game_dir, m, true);
+        }
+    }
+}
+
+void turn_on()
+{
+    std::vector<std::string> done;
+    std::string err;
+    for (const auto& m : g_mods_to_disable) {
+        if (!mgr::set_external_enabled(*g.game_dir, m, false)) {
+            err = m.name + " kapatılamadı (dosya kullanımda veya izin yok).";
+            break;
+        }
+        done.push_back(m.name);
+    }
+    if (err.empty()) {
+        err = mgr::set_eac(*g.game_dir, true, stub());
+    }
+    if (!err.empty()) {
+        restore_mods(done);
+    }
+    after_eac(err, "EAC açıldı: çevrimiçi oynanabilir. Loader ve DLL modları kapalı.");
+}
+
+} // namespace
+
+void draw_eac_toggle()
+{
+    const bool on = g.eac.state == mgr::EacState::On;
+    if (!ui::toggle("eac", on, !g.running && g.eac.state != mgr::EacState::Broken) || GetTickCount64() < g_quiet_until) {
+        return;
+    }
+    if (on) {
+        after_eac(mgr::set_eac(*g.game_dir, false, stub()),
+            "EAC kapatıldı: Steam'in Oyna düğmesi de artık EAC'siz açar. Çevrimiçi oynanmaz.");
+    } else {
+        g_mods_to_disable = active_dll_mods();
+        g_ask_on = true;
+    }
+}
+
+void draw_eac_modal()
+{
+    if (g_ask_on) {
+        ImGui::OpenPopup("eac_on");
+        g_ask_on = false;
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
+    if (ImGui::BeginPopupModal("eac_on", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        ImGui::PushFont(ui::title_font());
+        ImGui::TextUnformatted("EAC açılsın mı?");
+        ImGui::PopFont();
+        ui::text2("Çevrimiçi oynanabilir. Elden Mod Loader kapatılır, modlar yüklenmez.");
+        if (!g_mods_to_disable.empty()) {
+            ImGui::Dummy(ImVec2(0, 2));
+            ui::text2("Bu DLL modları da kapatılacak (.disabled), EAC'yi kapatınca elle geri açılır:");
+            for (const auto& m : g_mods_to_disable) {
+                ImGui::BulletText("%s", m.name.c_str());
+            }
+        }
+        ImGui::Dummy(ImVec2(0, 4));
+        if (ui::primary_button(g_mods_to_disable.empty() ? "EAC'yi aç" : "Modları kapat ve EAC'yi aç", !g.running)) {
+            turn_on();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ui::button("Vazgeç")) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+}

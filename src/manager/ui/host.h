@@ -1,0 +1,29 @@
+#pragma once
+// Win32 window + Direct3D 11 + ImGui loop shared by the manager and the installer (after imgui/examples/example_win32_directx11).
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h> // HDROP
+
+#include <string>
+#include <vector>
+
+struct HostApp {
+    const wchar_t* title;
+    int width, height;  // at 100% scaling
+    bool resizable;
+    void (*init)(HWND); // after ImGui and the theme are set up
+    void (*frame)();    // one frame, inside ImGui::NewFrame()/Render()
+    void (*drop)(const std::vector<std::wstring>&) = nullptr; // WM_DROPFILES, when the app accepts files
+    void (*shutdown)() = nullptr; // after the last frame, while the D3D device still exists (release textures)
+};
+// Initializes OLE/COM on the thread and runs until the window closes. Icon 1 of the exe is the window icon.
+int run_host(HINSTANCE inst, const HostApp& app);
+struct ID3D11Device* host_device(); // for app textures; valid between init and shutdown
+// Text and layout size on top of Windows scaling (1 = normal). Safe to call mid-frame: applied before the next one.
+void set_text_scale(float scale);
+std::vector<std::wstring> dropped_paths(HDROP drop);
+// System tray: the window hides and an icon stays by the clock (click or "Aç" brings it back, "Çıkış" closes the app).
+void host_to_tray();
+void host_from_tray();
+bool host_in_tray();

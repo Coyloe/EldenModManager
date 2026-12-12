@@ -1,0 +1,220 @@
+#pragma once
+// Manager logic, no UI. Everything here is covered by tests/manager_tests.cpp.
+#include "loader.h"
+
+#include <functional>
+#include <optional>
+#include <set>
+
+namespace mgr {
+
+// --- game.cpp ---
+// "path" values of Steam's libraryfolders.vdf, unescaped.
+std::vector<fs::path> parse_steam_libraries(std::string_view vdf);
+// Game folder (the one holding eldenring.exe) in the first library that has it.
+std::optional<fs::path> find_game_in_libraries(const std::vector<fs::path>& libraries);
+// Registry Steam path -> libraryfolders.vdf -> game folder.
+std::optional<fs::path> find_game_dir();
+
+struct FileVersion {
+    std::wstring product;
+    uint64_t version = 0; // a.b.c.d, 16 bits each, comparable with <
+};
+std::optional<FileVersion> read_file_version(const fs::path& file);
+std::string version_string(uint64_t version);
+// eldenring.exe's file version -> the "App Ver." the game shows: 2.6.1.0 -> "1.16.1", 1.9.0.0 -> "1.09".
+std::string game_version(uint64_t exe_version);
+
+enum class LoaderState { Missing, Installed, Outdated, Foreign };
+// Foreign = a dinput8.dll that is not ours (another mod's), never overwritten without asking.
+LoaderState loader_state(const fs::path& game_dir, uint64_t bundled_version);
+
+bool is_game_running();
+// Asks every running eldenring.exe to close (WM_CLOSE to its windows, as Alt+F4 does); force ends the process.
+// True when a game process was found.
+bool close_game(bool force);
+// Copies the dinput8.dll shipped next to the manager into the game folder.
+bool install_loader(const fs::path& game_dir, const fs::path& bundled_dll);
+// EAC on: start_protected_game.exe (the real EAC launcher, online, no mods). Otherwise eldenring.exe directly,
+// as ModEngine2's launcher does. A broken EAC state also starts eldenring.exe.
+fs::path launch_target(const fs::path& game_dir);
+// process (optional) receives the started process handle; the caller closes it.
+bool launch_game(const fs::path& game_dir, HANDLE* process = nullptr);
+
+// Steam keeps HKCU\Software\Valve\Steam\ActiveProcess (pid, ActiveUser) after it exits, so the pid must still be a
+// running steam.exe. name_of returns a pid's exe path, "" when no such process. Pure: tests pass a fake name_of.
+bool steam_ready(uint32_t pid, uint32_t active_user, const std::function<std::wstring(uint32_t)>& name_of);
+bool steam_running(); // steam_ready() on the live registry and process list
+bool steam_process_up(); // steam.exe is running, signed in or not
+bool steam_installed();
+void open_steam();    // steam://open/main; Steam only ever started through its own protocol
+
+
+// --- mods.cpp ---
+// The last session in mod_loader_log.txt (see contract.h). Keys are mod names.
+struct SessionLog {
+    bool present = false;
+    std::string started;
+    std::string version;
+    std::string game_version;                  // eldenring.exe file version the loader saw; "" from an older loader
+    std::map<std::string, std::string> hook_failed; // hook name -> reason; file mods may not work when not empty
+    std::map<std::string, std::string> loaded; // name -> ""
+    std::map<std::string, std::string> failed; // name -> win32 error
+    std::map<std::string, std::string> files;  // name -> files indexed
+    struct Crash {
+        std::string mod;     // DLL mod blamed, "" when none
+        std::string module;  // file the crash address belongs to
+        std::string code;    // "0xC0000005"
+        std::string address;
+    };
+    std::optional<Crash> crash; // the game crashed in this session
+};
+SessionLog parse_session_log(std::string_view text);
+// "0xC0000005" -> "0xC0000005 · bellek erişim hatası"; unknown codes come back as they are.
+std::string crash_code_text(const std::string& code);
+SessionLog read_session_log(const fs::path& game_dir);
+
+enum class ModKind { Dll, Files };
+enum class LastSession { NotSeen, Loaded, Failed };
+
+struct ModEntry {
+    std::string name;
+    ModKind kind;
+    fs::path path;           // the .dll, or the file mod folder
+    bool enabled;            // what the loader will do next launch
+    long long order;         // DLL: load order; Files: priority, 0 wins
+    size_t file_count;       // Files only
+    LastSession last;
+    std::string last_detail; // win32 error for Failed DLLs
+    std::string savefile;    // Files: the separate save file it plays on ([savefile], e.g. "ER0000.cnv"), "" = the normal save
+};
+// DLL mods first (load order), then file mods (priority). A folder named like a DLL is that DLL's own folder.
+std::vector<ModEntry> scan_mods(const fs::path& game_dir, const Ini& ini, const SessionLog& log);
+
+// --- install.cpp ---
+struct InstallPlan {
+    std::string error;    // non-empty: nothing will be installed, this is why
+    ModKind kind = ModKind::Files;
+    std::string name;     // mod name as scan_mods will list it
+    std::vector<std::pair<fs::path, fs::path>> copies; // source -> destination
+    bool exists = false;  // a destination is already there: ask before overwriting
+    fs::path temp;        // extracted .zip; run_install / discard_install delete it
+    fs::path source;      // folder searched for a preview image: the input folder or the extracted zip; empty for a .dll
+    bool game_folder = false; // copies go beside eldenring.exe (programs, launcher packs, proxy DLLs): "Harici Modlar"
+    std::string savefile; // a me3 package's own save file ("ER0000.cnv"): written to [savefile] so the loader uses it
+};
+// The savefile of the first .me3 profile in root or root\me3 that names a valid one, "" if none.
+std::string me3_savefile(const fs::path& root);
+// Input: a .dll, .exe, archive (.zip/.7z/.rar) or a folder. See spec/SPEC-gui.md "Tek tıkla kurulum kuralları".
+InstallPlan plan_install(const fs::path& game_dir, const fs::path& input);
+// Replaces existing destinations, copies, deletes the temp folder and makes sure the mod is enabled.
+// With previews_dir: also saves the package's image as the mod's preview, unless it already has one.
+bool run_install(const fs::path& game_dir, const InstallPlan& plan, const fs::path& previews_dir = {});
+
+// --- preview.cpp --- mod preview images (spec/SPEC-delta-v4.md §2), decoded and written with WIC
+struct Image {
+    unsigned width = 0, height = 0;
+    std::vector<uint8_t> bgra; // 32bpp BGRA, straight alpha, rows top-down
+};
+// Any WIC-readable file (PNG, JPG, BMP...), scaled down so neither side exceeds max_side.
+std::optional<Image> load_image(const fs::path& file, unsigned max_side = 1024);
+std::optional<Image> image_from_hbitmap(HBITMAP bitmap, unsigned max_side = 1024);
+// Writes through a temp file: on failure dst is left as it was.
+bool save_png(const Image& image, const fs::path& dst);
+fs::path preview_path(const fs::path& previews_dir, const std::string& mod_name);
+// Image in a package: a name with preview/cover/thumb/screenshot first, else the largest .png/.jpg/.jpeg.
+std::optional<fs::path> pick_preview_image(const fs::path& root);
+bool remove_preview(const fs::path& previews_dir, const std::string& mod_name, bool to_recycle_bin);
+void discard_install(const InstallPlan& plan);
+
+// --- external.cpp --- mods in the game folder that this manager did not install (spec/SPEC-delta-v2.md)
+enum class ExternalKind { Tool, Library, UnknownDll, Executable, ModEngine2 };
+struct ExternalMod {
+    std::string name;            // "OptiScaler", or the file name when unknown
+    ExternalKind kind;
+    std::vector<fs::path> files; // as they are now (with .disabled when off); empty for ModEngine2 entries
+    bool enabled = true;
+    std::string version;         // main file's version, "" when it has none
+    std::string detail;          // product name / ModEngine2 path and config
+    std::vector<std::string> warnings;
+    bool redundant = false; // an EAC switcher: the manager's own Anti-cheat switch does the same job
+};
+std::vector<ExternalMod> scan_external(const fs::path& game_dir);
+// The game's own files (and its reserved folders): never listed, renamed or deleted.
+bool is_game_file(const fs::path& game_dir, const fs::path& p);
+// Renames every file of the entry X <-> X.disabled. Not for ModEngine2 entries or plain executables.
+bool set_external_enabled(const fs::path& game_dir, const ExternalMod& mod, bool enabled);
+bool remove_external(const fs::path& game_dir, const ExternalMod& mod, bool to_recycle_bin);
+
+// --- eac.cpp --- built-in EAC switch (spec/SPEC-delta-v3.md §1), same file layout as the Anti-cheat Toggler
+enum class EacState { On, Off, Broken };
+struct EacStatus {
+    EacState state;
+    std::string detail; // Broken: what is wrong and what to do
+};
+// Off = start_protected_game.exe is a small stub (ours or the Toggler's) and the real launcher is in .original.
+EacStatus eac_state(const fs::path& game_dir);
+// All or nothing: on any failure every step already done is undone. Returns "" or the reason it did not happen.
+// Turning EAC on also disables our loader (dinput8.dll -> .disabled); other DLL mods are the caller's job.
+std::string set_eac(const fs::path& game_dir, bool on, const fs::path& stub);
+
+// --- conflicts.cpp ---
+// Normalized relative path -> enabled file mods holding it, winner (highest priority) first. Only paths in 2+ mods.
+using Conflicts = std::map<std::wstring, std::vector<std::string>>;
+Conflicts find_conflicts(const std::vector<ModEntry>& mods);
+// One file of a file mod off/on: <mod>\rel <-> rel.disabled in a single rename. rel is relative to the mod folder.
+// Returns "" or why nothing changed (target exists, file in use, not inside the mod, not a file mod).
+std::string set_file_enabled(const ModEntry& mod, const fs::path& rel, bool enabled);
+// The mod's switched-off files, relative to its folder and without ".disabled".
+std::vector<fs::path> disabled_files(const ModEntry& mod);
+// Skin files name their equipment: "bd_f_1251.partsbnd.dcx" -> "Göğüs  ·  Kadın  ·  <in-game name>" (no name part when
+// the model is unknown); "" for any other file.
+std::string describe_part(const fs::path& file);
+// Just the in-game name of the piece ("_l" low-detail copies included); "" when the name table does not know it.
+std::string equipment_name(const fs::path& file);
+// Equipment slots the mod's active parts\ files replace, head to feet ("Kafa, Göğüs"); "" when none.
+std::string part_slots(const ModEntry& mod);
+
+// --- config.cpp --- (all edit game_dir\mod_loader_config.ini, keeping comments and untouched sections)
+// Replaces the key lines of one section; comment lines stay; a missing section is appended.
+std::string set_section_lines(std::string_view ini_text, const std::string& section, const std::vector<std::string>& lines);
+bool set_enabled(const fs::path& game_dir, const ModEntry& mod, bool enabled);
+// [savefile] mod_name = savefile: the loader opens that save instead of ER0000.sl2 while the mod is on.
+bool set_savefile(const fs::path& game_dir, const std::string& mod_name, const std::string& savefile);
+// delta -1 = up (earlier / higher priority), +1 = down. Moves within mods of the same kind.
+bool move_mod(const fs::path& game_dir, const ModEntry& mod, int delta);
+// Deletes the mod's files (a DLL's own folder too) and its config entries.
+bool remove_mod(const fs::path& game_dir, const ModEntry& mod, bool to_recycle_bin);
+// Recycle Bin (undoable) or permanent delete.
+bool delete_paths(const std::vector<fs::path>& paths, bool to_recycle_bin);
+// Renames the mod on disk (a DLL with its own folder and same-named config; a file mod's folder in mods\) and its
+// config entries, keeping enabled state and priority. All or nothing. Returns "" or why nothing changed.
+// With previews_dir the preview image follows. The library is the caller's job (library_rename_mod).
+std::string rename_mod(const fs::path& game_dir, const ModEntry& mod, const std::string& new_name, const fs::path& previews_dir = {});
+
+// --- library.cpp --- favorites and folders, the manager's own list: nothing on disk moves.
+// Mods are keyed by kind + name (case-insensitive), so "X.dll" and a file mod "X" stay apart.
+struct Library {
+    std::vector<std::string> folders;           // creation order, empty ones too
+    std::set<std::string> favorites;            // mod keys
+    std::map<std::string, std::string> members; // mod key -> folder
+    std::map<std::string, std::string> notes;   // mod key -> the user's own note (may span lines)
+};
+Library load_library(const fs::path& file); // missing file = empty library
+bool save_library(const Library& lib, const fs::path& file); // creates the parent folder
+bool is_favorite(const Library& lib, const ModEntry& mod);
+void toggle_favorite(Library& lib, const ModEntry& mod);
+std::string folder_of(const Library& lib, const ModEntry& mod); // "" = in no folder
+std::string mod_note(const Library& lib, const ModEntry& mod);   // "" = none
+void set_mod_note(Library& lib, const ModEntry& mod, const std::string& text); // blank text removes the note
+// Folder names are trimmed. Return "" or why nothing changed (empty, or already exists ignoring case).
+std::string create_folder(Library& lib, const std::string& name);
+std::string rename_folder(Library& lib, const std::string& from, const std::string& to);
+void delete_folder(Library& lib, const std::string& name); // its mods end up in no folder
+// "" takes the mod out of its folder; a folder that does not exist changes nothing.
+void move_to_folder(Library& lib, const ModEntry& mod, const std::string& folder);
+// After rename_mod / remove_mod succeeded. mod is the entry as it was before.
+void library_rename_mod(Library& lib, const ModEntry& mod, const std::string& new_name);
+void library_remove_mod(Library& lib, const ModEntry& mod);
+
+} // namespace mgr
