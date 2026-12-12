@@ -37,8 +37,9 @@ The installer is written to `build\Release\EldenModManager-Setup.exe`.
 
 ## License
 
-MIT (see `LICENSE`). Bundled third-party work keeps its own license, listed in
-`THIRD-PARTY-NOTICES.txt`.
+Copyright (C) 2026 Elden Mod Manager contributors. GNU General Public License v3.0
+(see `LICENSE`), without any warranty. Bundled third-party work keeps its own license,
+listed in `THIRD-PARTY-NOTICES.txt`.
 
 ## Türkçe
 
