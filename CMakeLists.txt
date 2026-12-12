@@ -21,13 +21,25 @@ target_link_libraries(dinput8 PRIVATE loader_util minhook)
 add_executable(selftest tests/selftest.cpp)
 target_link_libraries(selftest PRIVATE loader_util)
 # --- Manager ---
+# The Nexus edition never goes online: no update checks and no downloads, pages open in the browser.
+option(EMM_OFFLINE "Build the Nexus edition" OFF)
+if(EMM_OFFLINE)
+    set(UPDATE_VIEWS src/manager/ui/offline_views.cpp)
+else()
+    set(UPDATE_VIEWS src/manager/ui/updates_view.cpp src/manager/ui/self_update_view.cpp src/manager/ui/coop_update_view.cpp)
+endif()
 add_library(manager_core STATIC src/manager/core/game.cpp src/manager/core/mods.cpp src/manager/core/config.cpp src/manager/core/library.cpp src/manager/core/profiles.cpp
     src/manager/core/conflicts.cpp src/manager/core/install.cpp
     src/manager/core/external.cpp src/manager/core/eac.cpp src/manager/core/save_format.cpp src/manager/core/save_manager.cpp
     src/manager/core/save_editor.cpp src/manager/core/preview.cpp
     src/manager/core/updates.cpp src/manager/core/mod_backup.cpp src/manager/core/coop.cpp src/manager/core/coop_update.cpp src/manager/core/souls_archive.cpp src/manager/core/flver.cpp)
 target_include_directories(manager_core PUBLIC src)
-target_link_libraries(manager_core PUBLIC loader_util version bcrypt windowscodecs ole32 shell32 winhttp)
+target_link_libraries(manager_core PUBLIC loader_util version bcrypt windowscodecs ole32 shell32)
+if(EMM_OFFLINE)
+    target_compile_definitions(manager_core PUBLIC EMM_OFFLINE)
+else()
+    target_link_libraries(manager_core PUBLIC winhttp)
+endif()
 
 # Installer logic (src/setup): files, shortcuts, Settings > Apps entry.
 add_library(setup_core STATIC src/setup/setup_core.cpp)
@@ -96,7 +108,7 @@ add_library(imgui STATIC ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IM
 target_include_directories(imgui PUBLIC ${IMGUI_DIR} ${IMGUI_DIR}/backends)
 
 add_executable(EldenModManager WIN32 src/manager/ui/main.cpp src/manager/ui/host.cpp src/manager/ui/app.cpp src/manager/ui/shell.cpp src/manager/ui/theme.cpp src/manager/ui/theme_frames.cpp src/manager/ui/text_widgets.cpp src/manager/ui/fonts.cpp src/manager/ui/mod_view.cpp src/manager/ui/mod_list.cpp src/manager/ui/mod_dialogs.cpp src/manager/ui/mod_scan.cpp
-    src/manager/ui/actions.cpp src/manager/ui/external_view.cpp src/manager/ui/eac_view.cpp src/manager/ui/saves_view.cpp src/manager/ui/save_editor_view.cpp src/manager/ui/preview_view.cpp src/manager/ui/model_view.cpp src/manager/ui/model_gpu.cpp src/manager/ui/items_view.cpp src/manager/ui/easter_egg.cpp src/manager/ui/crash_hunt.cpp src/manager/ui/updates_view.cpp src/manager/ui/guide.cpp src/manager/ui/mod_backup_view.cpp src/manager/ui/self_update_view.cpp src/manager/ui/coop_view.cpp src/manager/ui/coop_update_view.cpp src/manager/ui/unroll.cpp src/manager/ui/settings_view.cpp src/manager/ui/settings_behavior.cpp src/manager/ui/settings_backups.cpp src/manager/ui/settings_profiles.cpp src/manager/ui/manager.rc)
+    src/manager/ui/actions.cpp src/manager/ui/external_view.cpp src/manager/ui/eac_view.cpp src/manager/ui/saves_view.cpp src/manager/ui/save_editor_view.cpp src/manager/ui/preview_view.cpp src/manager/ui/model_view.cpp src/manager/ui/model_gpu.cpp src/manager/ui/items_view.cpp src/manager/ui/easter_egg.cpp src/manager/ui/crash_hunt.cpp src/manager/ui/guide.cpp src/manager/ui/mod_backup_view.cpp src/manager/ui/coop_view.cpp ${UPDATE_VIEWS} src/manager/ui/unroll.cpp src/manager/ui/settings_view.cpp src/manager/ui/settings_behavior.cpp src/manager/ui/settings_backups.cpp src/manager/ui/settings_profiles.cpp src/manager/ui/manager.rc)
 target_link_libraries(EldenModManager PRIVATE manager_core imgui d3d11 d3dcompiler dwmapi)
 target_compile_definitions(EldenModManager PRIVATE UNICODE _UNICODE)
 add_dependencies(EldenModManager dinput8 eac_off_stub) # the manager installs dinput8.dll and eac_off_stub.exe built next to it

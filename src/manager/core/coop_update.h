@@ -33,9 +33,11 @@ CoopInstalled coop_installed_version(const fs::path& game_dir);
 bool coop_update_available(const CoopInstalled& have, const CoopRelease& latest);
 std::string sha256_file(const fs::path& file); // lower-case hex, "" when it cannot be read
 
+#ifndef EMM_OFFLINE
 // Both block and return errors in Turkish for the user.
 std::optional<CoopRelease> fetch_coop_release(std::string& error);
 std::string download_coop_release(const CoopRelease& release, const fs::path& to, CoopProgress* progress = nullptr); // "" or why not
+#endif
 
 // Installs the zip over the game folder: the old files go to backup_dir first and come back if anything fails;
 // the user's settings (password...) are written into the new ersc_settings.ini. "" or why not.

@@ -7,7 +7,9 @@
 #include <fstream>
 #include <sstream>
 #include <windows.h>
+#ifndef EMM_OFFLINE
 #include <winhttp.h>
+#endif
 
 namespace mgr {
 
@@ -190,6 +192,7 @@ bool save_sources(const fs::path& file, const Sources& s)
     return !ec;
 }
 
+#ifndef EMM_OFFLINE
 std::string fetch_latest_tag(const std::string& repo, std::string& error)
 {
     error.clear();
@@ -244,5 +247,6 @@ std::string fetch_latest_tag(const std::string& repo, std::string& error)
     WinHttpCloseHandle(ses);
     return result;
 }
+#endif
 
 } // namespace mgr

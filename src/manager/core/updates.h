@@ -34,7 +34,9 @@ bool update_available(const ModSource& s); // a latest tag is known and differs 
 Sources load_sources(const fs::path& file);
 bool save_sources(const fs::path& file, const Sources& s);
 
+#ifndef EMM_OFFLINE
 // Asks GitHub (blocking, a few seconds at most). Returns the tag, or "" with the reason in error (Turkish, for the user).
 std::string fetch_latest_tag(const std::string& repo, std::string& error);
+#endif
 
 } // namespace mgr

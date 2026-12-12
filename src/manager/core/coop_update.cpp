@@ -3,7 +3,9 @@
 #include "updates.h"
 
 #include <bcrypt.h>
+#ifndef EMM_OFFLINE
 #include <winhttp.h>
+#endif
 
 #include <cctype>
 #include <cstdio>
@@ -45,6 +47,7 @@ std::string json_value(std::string_view json, std::string_view key, size_t pos, 
     return end == std::string_view::npos ? "" : std::string(json.substr(begin, end - begin));
 }
 
+#ifndef EMM_OFFLINE
 // HTTPS GET, redirects followed (WinHTTP never goes from https to http). "" or why not.
 std::string http_get(const std::wstring& url, size_t limit, std::string& body, CoopProgress* progress = nullptr)
 {
@@ -100,6 +103,7 @@ std::string http_get(const std::wstring& url, size_t limit, std::string& body, C
     if (ses) WinHttpCloseHandle(ses);
     return error;
 }
+#endif
 
 bool unpack(const fs::path& zip, const fs::path& to)
 {
@@ -219,6 +223,7 @@ std::string sha256_file(const fs::path& file)
     return out;
 }
 
+#ifndef EMM_OFFLINE
 std::optional<CoopRelease> fetch_coop_release(std::string& error)
 {
     std::string body;
@@ -254,6 +259,7 @@ std::string download_coop_release(const CoopRelease& release, const fs::path& to
     }
     return "";
 }
+#endif
 
 std::string install_coop_zip(const fs::path& game_dir, const fs::path& zip, const std::string& tag, const fs::path& backup_dir,
     CoopProgress* progress)

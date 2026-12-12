@@ -36,6 +36,9 @@ cmake --build build --config Release
 
 The installer is written to `build\Release\EldenModManager-Setup.exe`.
 
+Add `-DEMM_OFFLINE=ON` to the first command for the Nexus edition, which never goes online: it has no update
+checks or downloads and only opens download pages in your browser.
+
 ## License
 
 Copyright (C) 2026 Elden Mod Manager contributors. GNU General Public License v3.0
