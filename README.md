@@ -9,7 +9,7 @@
 ![Platform](https://img.shields.io/badge/platform-Windows-b8953f?style=flat-square&labelColor=15120c)
 [![License](https://img.shields.io/badge/license-GPL--3.0-b8953f?style=flat-square&labelColor=15120c)](LICENSE)
 
-**Install mods, find the one that crashes your game, protect your saves and play, all from one window.**
+**Install and organise your mods, protect your saves and play, all from one window.**
 
 ### [⬇&nbsp; Download for Windows](https://github.com/Coyloe/EldenModManager/releases/latest)
 

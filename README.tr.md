@@ -4,7 +4,7 @@
 
 [English](README.md) &nbsp;·&nbsp; **Türkçe**
 
-**Mod kurun, oyununuzu çökerten modu bulun, kayıtlarınızı koruyun ve oynayın: hepsi tek pencerede.**
+**Modlarınızı kurup düzenleyin, kayıtlarınızı koruyun ve oynayın: hepsi tek pencerede.**
 
 ### [⬇&nbsp; Windows için indir](https://github.com/Coyloe/EldenModManager/releases/latest)
 
