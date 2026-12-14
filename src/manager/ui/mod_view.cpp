@@ -231,6 +231,7 @@ void draw_detail_body(const mgr::ModEntry& m)
         reveal_path(m.path);
     }
     draw_mod_files(m);
+    draw_config_buttons(m);
     ImGui::Dummy(ImVec2(0, 2));
     draw_update_section(m);
     draw_note_section(m);

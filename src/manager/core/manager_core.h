@@ -33,6 +33,8 @@ bool is_game_running();
 // Asks every running eldenring.exe to close (WM_CLOSE to its windows, as Alt+F4 does); force ends the process.
 // True when a game process was found.
 bool close_game(bool force);
+// "" when the file's SHA-256 is `expected` (lower-case hex); otherwise why the file must not be used.
+std::string fingerprint_problem(const fs::path& file, std::string_view expected_sha256);
 // Copies the dinput8.dll shipped next to the manager into the game folder.
 bool install_loader(const fs::path& game_dir, const fs::path& bundled_dll);
 // EAC on: start_protected_game.exe (the real EAC launcher, online, no mods). Otherwise eldenring.exe directly,
@@ -91,6 +93,14 @@ struct ModEntry {
 // DLL mods first (load order), then file mods (priority). A folder named like a DLL is that DLL's own folder.
 std::vector<ModEntry> scan_mods(const fs::path& game_dir, const Ini& ini, const SessionLog& log);
 
+// --- mod_config.cpp ---
+// The settings files a mod ships: .ini / .toml beside its DLL (same name) or inside its folder.
+std::vector<fs::path> mod_config_files(const ModEntry& mod);
+// The text with "\n" line ends; nullopt when the file is missing, over 256 KiB or not plain text (UTF-16).
+std::optional<std::string> read_config_text(const fs::path& file);
+// Keeps the file's line ends and, on the first save, its old contents as "<name>.bak". "" or why nothing changed.
+std::string write_config_text(const fs::path& file, const std::string& text);
+
 // --- install.cpp ---
 struct InstallPlan {
     std::string error;    // non-empty: nothing will be installed, this is why
@@ -102,6 +112,8 @@ struct InstallPlan {
     fs::path source;      // folder searched for a preview image: the input folder or the extracted zip; empty for a .dll
     bool game_folder = false; // copies go beside eldenring.exe (programs, launcher packs, proxy DLLs): "Harici Modlar"
     std::string savefile; // a me3 package's own save file ("ER0000.cnv"): written to [savefile] so the loader uses it
+    // Programs and scripts among what would be copied (.exe, .bat, .ps1...): shown to the user before installing.
+    std::vector<fs::path> programs;
 };
 // The savefile of the first .me3 profile in root or root\me3 that names a valid one, "" if none.
 std::string me3_savefile(const fs::path& root);

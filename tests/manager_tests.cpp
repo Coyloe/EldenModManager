@@ -14,6 +14,8 @@ void run_save_editor_tests();       // save_editor_tests.cpp
 void run_setup_tests();             // setup_tests.cpp
 void run_conflict_tests();          // conflict_tests.cpp
 void run_install_tests();           // install_tests.cpp
+void run_integrity_tests();         // integrity_tests.cpp
+void run_mod_config_tests();        // mod_config_tests.cpp
 void run_model_tests();             // model_tests.cpp
 void run_preview_tests();           // preview_tests.cpp
 void run_crash_tests();             // crash_tests.cpp
@@ -488,6 +490,8 @@ int main(int argc, char** argv)
     run_external_tests();
     run_conflict_tests();
     run_install_tests();
+    run_integrity_tests();
+    run_mod_config_tests();
     run_model_tests();
     run_preview_tests();
     run_crash_tests();

@@ -3,6 +3,7 @@
 #include "lang.h"
 #include "app_state.h"
 #include "theme.h"
+#include "integrity.h" // build-time fingerprints of dinput8.dll and eac_off_stub.exe
 
 #include <algorithm>
 #include <imgui.h>
@@ -95,6 +96,10 @@ void draw_eac_toggle()
         return;
     }
     if (on) {
+        if (std::string bad = mgr::fingerprint_problem(stub(), k_stub_sha256); !bad.empty()) {
+            g.message = bad; // start_protected_game.exe is left as it is
+            return;
+        }
         after_eac(mgr::set_eac(*g.game_dir, false, stub()),
             tx("EAC kapatıldı: Steam'in Oyna düğmesi de artık EAC'siz açar. Çevrimiçi oynanmaz.", "EAC turned off: Steam's Play button now also starts without EAC. You cannot play online."));
     } else {

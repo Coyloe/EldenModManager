@@ -1,4 +1,6 @@
-﻿#include "manager/core/manager_core.h"
+﻿#include "lang.h"
+#include "manager/core/manager_core.h"
+#include "manager/core/coop_update.h" // sha256_file
 
 #include <algorithm>
 #include <cstdio>
@@ -185,6 +187,19 @@ bool close_game(bool force)
         }, (LPARAM)&pids);
     }
     return !pids.empty();
+}
+
+std::string fingerprint_problem(const fs::path& file, std::string_view expected_sha256)
+{
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) {
+        return u8(file.filename().native()) + tx(" yöneticinin yanında yok; yöneticiyi yeniden kur.", " is not next to the manager; reinstall the manager.");
+    }
+    if (sha256_file(file) != expected_sha256) {
+        return u8(file.filename().native()) + tx(" yöneticiyle birlikte gelen dosya değil (değişmiş ya da bozulmuş); kullanılmadı. Yöneticiyi resmi sayfadan yeniden indirip kur.",
+            " is not the file that came with this manager (changed or damaged); it was not used. Download the manager again from the official page and install it.");
+    }
+    return "";
 }
 
 bool install_loader(const fs::path& game_dir, const fs::path& bundled_dll)

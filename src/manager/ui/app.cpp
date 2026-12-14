@@ -6,6 +6,8 @@
 #include "model_gpu.h"
 #include "shell.h"
 #include "theme.h"
+#include "integrity.h" // build-time fingerprints of dinput8.dll and eac_off_stub.exe
+#include "manager/core/coop_update.h" // sha256_file
 
 #include <algorithm>
 #include <cfloat>
@@ -50,6 +52,30 @@ struct Probe {
     decltype(g.eac) eac {};
 };
 
+// Is the loader in the game folder byte for byte the one this manager ships? Hashed again only when the file changed.
+bool loader_is_genuine(const fs::path& dll)
+{
+    static std::mutex m; // the quiet worker and the window thread both probe
+    static fs::path seen;
+    static std::filesystem::file_time_type seen_time;
+    static uintmax_t seen_size = 0;
+    static bool genuine = false;
+    std::error_code ec;
+    const auto time = fs::last_write_time(dll, ec);
+    const auto size = fs::file_size(dll, ec);
+    if (ec) {
+        return false;
+    }
+    std::lock_guard lock(m);
+    if (seen != dll || seen_time != time || seen_size != size) {
+        seen = dll;
+        seen_time = time;
+        seen_size = size;
+        genuine = mgr::sha256_file(dll) == k_loader_sha256;
+    }
+    return genuine;
+}
+
 Probe probe_system(const std::optional<fs::path>& dir, uint64_t bundled)
 {
     Probe p;
@@ -63,6 +89,9 @@ Probe probe_system(const std::optional<fs::path>& dir, uint64_t bundled)
         p.exe_version = mgr::version_string(v->version);
     }
     p.loader = mgr::loader_state(*dir, bundled);
+    if (p.loader == mgr::LoaderState::Installed && bundled && !loader_is_genuine(*dir / L"dinput8.dll")) {
+        p.loader = mgr::LoaderState::Outdated;
+    }
     p.eac = mgr::eac_state(*dir);
     return p;
 }

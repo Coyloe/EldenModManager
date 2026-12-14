@@ -93,8 +93,48 @@ static void test_install_me3_pack_keeps_its_own_save()
     CHECK(me3_savefile(pkg).empty());
 }
 
+// The install deletes its destination first, so a destination that is not one mod's own entry loses the user's files.
+static void test_install_never_deletes_what_is_already_there()
+{
+    const fs::path game = game_in(L"inst_wipe");
+    touch(game / L"mods\\Keep\\parts\\a.partsbnd.dcx", "keep");
+    touch(game.parent_path() / L"dl\\pkg\\parts\\b.partsbnd.dcx");
+    // "...zip" has the stem "..", which would make the destination mods\.. - the game folder itself.
+    const fs::path zip = game.parent_path() / L"dl\\...zip";
+    const std::wstring cmd = L"tar.exe -a -c -f \"" + zip.native() + L"\" -C \"" + (game.parent_path() / L"dl\\pkg").native() + L"\" parts";
+    CHECK(_wsystem(cmd.c_str()) == 0);
+    InstallPlan p = plan_install(game, zip);
+    CHECK(!p.error.empty() && p.copies.empty());
+    discard_install(p);
+
+    // Adding an installed mod from its own place would delete it before copying it.
+    const InstallPlan own = plan_install(game, game / L"mods\\Keep");
+    CHECK(!own.error.empty() && own.copies.empty());
+    touch(game / L"mods\\Tool.dll");
+    CHECK(!plan_install(game, game / L"mods\\Tool.dll").error.empty());
+    CHECK(fs::exists(game / L"mods\\Keep\\parts\\a.partsbnd.dcx") && fs::exists(game / L"mods\\Tool.dll"));
+}
+
+static void test_install_lists_programs_and_scripts()
+{
+    const fs::path game = game_in(L"inst_programs");
+    const fs::path pack = game.parent_path() / L"dl\\Skin";
+    touch(pack / L"parts\\a.partsbnd.dcx");
+    touch(pack / L"parts\\Setup.EXE");
+    touch(pack / L"run.bat");
+    const InstallPlan p = plan_install(game, pack);
+    CHECK(p.error.empty() && p.programs.size() == 2);
+
+    touch(game.parent_path() / L"dl\\Plain\\Plain.dll");
+    CHECK(plan_install(game, game.parent_path() / L"dl\\Plain").programs.empty()); // a DLL mod is not warned about
+    touch(game.parent_path() / L"dl\\tool.exe");
+    CHECK(plan_install(game, game.parent_path() / L"dl\\tool.exe").programs.size() == 1);
+}
+
 void run_install_tests()
 {
+    test_install_lists_programs_and_scripts();
+    test_install_never_deletes_what_is_already_there();
     test_install_me3_pack_keeps_its_own_save();
     test_install_lone_exe_goes_to_game_folder();
     test_install_launcher_and_folder_pack_goes_to_game_folder();

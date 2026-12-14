@@ -345,6 +345,7 @@ static void dark_title_bar(HWND hwnd)
 
 int run_host(HINSTANCE inst, const HostApp& app)
 {
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32); // later LoadLibrary-by-name calls (ImGui's xinput) too
     g_app = &app;
     OleInitialize(nullptr); // COM (file dialogs, shortcuts) + OLE drag-and-drop
     ImGui_ImplWin32_EnableDpiAwareness();

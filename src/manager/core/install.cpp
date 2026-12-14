@@ -231,6 +231,54 @@ static void plan_folder(fs::path root, std::string name, const fs::path& mods, I
     }
 }
 
+// run_install deletes each destination before copying: it must be an entry of its own and must not hold the source.
+static std::string unsafe_copy(const fs::path& src, const fs::path& dst)
+{
+    // "", "..", "... ": Windows drops trailing dots and spaces, so these name the parent folder itself.
+    if (dst.filename().native().find_last_not_of(L". ") == std::wstring::npos) {
+        return tx("Dosya adı geçersiz; adını değiştirip tekrar dene.", "The file name is not valid; rename it and try again.");
+    }
+    std::error_code ec;
+    for (fs::path p = src;; p = p.parent_path()) {
+        if (fs::equivalent(p, dst, ec)) {
+            return tx("Bu mod zaten kurulu olduğu yerden ekleniyor; hiçbir şey değişmedi.", "This mod is being added from where it is already installed; nothing changed.");
+        }
+        if (p == p.parent_path()) {
+            return "";
+        }
+    }
+}
+
+// What a mod does not need but a trojan arrives as. DLLs are not listed: nearly every mod is one.
+static std::vector<fs::path> find_programs(const std::vector<std::pair<fs::path, fs::path>>& copies)
+{
+    static const wchar_t* exts[] = { L".exe", L".scr", L".com", L".msi", L".bat", L".cmd", L".ps1", L".vbs", L".js", L".hta",
+        L".lnk", L".jar" };
+    std::vector<fs::path> out;
+    const auto add = [&](const fs::path& f) {
+        // Trailing dots and spaces are dropped by Windows: "run.exe." runs like "run.exe".
+        std::wstring name = lower(f.filename());
+        name.erase(name.find_last_not_of(L". ") + 1);
+        const std::wstring ext = fs::path(name).extension().native();
+        if (std::any_of(std::begin(exts), std::end(exts), [&](const wchar_t* x) { return ext == x; })) {
+            out.push_back(f);
+        }
+    };
+    for (const auto& [src, dst] : copies) {
+        std::error_code ec;
+        if (!fs::is_directory(src, ec)) {
+            add(src);
+            continue;
+        }
+        for (fs::recursive_directory_iterator it(src, ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->is_regular_file(ec)) {
+                add(it->path());
+            }
+        }
+    }
+    return out;
+}
+
 InstallPlan plan_install(const fs::path& game_dir, const fs::path& input)
 {
     InstallPlan p;
@@ -274,12 +322,19 @@ InstallPlan plan_install(const fs::path& game_dir, const fs::path& input)
         p.error = tx("Desteklenmeyen dosya: .dll, .exe, .zip, .7z, .rar veya klasör kurulur.", "Unsupported file: you can install a .dll, .exe, .zip, .7z, .rar or a folder.");
     }
 
+    for (const auto& [src, dst] : p.copies) {
+        if (p.error.empty()) {
+            p.error = unsafe_copy(src, dst);
+        }
+    }
+
     if (!p.error.empty()) {
         discard_install(p);
         p.temp.clear();
         p.copies.clear();
         return p;
     }
+    p.programs = find_programs(p.copies);
     p.exists = std::any_of(p.copies.begin(), p.copies.end(), [](const auto& c) { return fs::exists(c.second); });
     return p;
 }

@@ -1,3 +1,4 @@
+#include "manager/core/coop_update.h"
 // Install mods (picker, drag-and-drop), loader install, game launch, mods\ folder, log tab, drop overlay, modals.
 #include "lang.h"
 #include "manager/core/coop.h"
@@ -5,6 +6,7 @@
 #include "host.h"
 #include "theme.h"
 #include "unroll.h"
+#include "integrity.h" // build-time fingerprints of dinput8.dll and eac_off_stub.exe
 
 #include <atomic>
 #include <chrono>
@@ -23,6 +25,10 @@ bool g_ask_foreign = false; // the loader card asks; the modal lives in the main
 
 void install_loader()
 {
+    if (std::string bad = mgr::fingerprint_problem(g.exe_dir / L"dinput8.dll", k_loader_sha256); !bad.empty()) {
+        g.message = bad; // nothing is copied into the game folder
+        return;
+    }
     const fs::path dll = *g.game_dir / L"dinput8.dll";
     if (g.loader == mgr::LoaderState::Foreign) { // keep the other mod's file
         std::error_code ec;
@@ -90,7 +96,7 @@ void install_worker(InstallJob* j)
         d.plan = it.ready ? it.plan : mgr::plan_install(j->game, it.path);
         if (!d.plan.error.empty()) {
             d.text = u8(it.path.filename().native()) + ": " + d.plan.error + " ";
-        } else if (d.plan.exists && !it.ready) {
+        } else if ((d.plan.exists || !d.plan.programs.empty()) && !it.ready) {
             d.state = 3;
         } else {
             d.state = mgr::run_install(j->game, d.plan, j->previews) ? 1 : 2;
@@ -797,6 +803,7 @@ void draw_drop_overlay()
 
 void draw_modals()
 {
+    draw_config_editor();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
     if (!g.pending.empty() && !ImGui::IsPopupOpen("overwrite")) {
         ImGui::OpenPopup("overwrite");
@@ -805,10 +812,37 @@ void draw_modals()
     if (ImGui::BeginPopupModal("overwrite", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         if (!g.pending.empty()) {
             const mgr::InstallPlan p = g.pending.front();
-            popup_title("\"" + p.name + tx("\" zaten kurulu", "\" is already installed"));
-            ui::text2(tx("Eski dosyalar silinip yenisi kurulsun mu?", "Delete the old files and install the new ones?"));
+            const bool risky = !p.programs.empty();
+            popup_title(risky ? tx("Güvenlik uyarısı: \"", "Security warning: \"") + p.name + tx("\" program içeriyor", "\" contains programs")
+                              : "\"" + p.name + tx("\" zaten kurulu", "\" is already installed"));
+            if (risky) {
+                ui::text2(tx("Bir mod genellikle program ya da betik gerektirmez; virüsler de böyle gelir.", "A mod usually needs no program or script; viruses arrive this way too."));
+                ui::text2(tx("Yalnızca indirdiğin yere güveniyorsan kur. Emin değilsen dosyayı VirusTotal'da kontrol et.", "Install only if you trust where you got it. If unsure, check the file on VirusTotal."));
+                ImGui::Dummy(ImVec2(0, 4));
+                for (size_t i = 0; i < p.programs.size() && i < 8; ++i) {
+                    ImGui::PushID((int)i);
+                    if (ui::button(tx("VirusTotal'da bak", "Check on VirusTotal"))) {
+                        // Only the file's fingerprint goes into the address; the file itself is not sent.
+                        const std::string hash = mgr::sha256_file(p.programs[i]);
+                        if (!hash.empty()) {
+                            const std::wstring url = L"https://www.virustotal.com/gui/file/" + std::wstring(hash.begin(), hash.end());
+                            ShellExecuteW(g.hwnd, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                        }
+                    }
+                    ImGui::SameLine();
+                    ImGui::TextUnformatted(u8(p.programs[i].filename().native()).c_str());
+                    ImGui::PopID();
+                }
+                if (p.programs.size() > 8) {
+                    ui::text2((tx("ve diğer dosyalar: ", "and more files: ") + std::to_string(p.programs.size() - 8)).c_str());
+                }
+            }
+            if (p.exists) {
+                ui::text2(tx("Eski dosyalar silinip yenisi kurulsun mu?", "Delete the old files and install the new ones?"));
+            }
             ImGui::Dummy(ImVec2(0, 4));
-            if (ui::primary_button(tx("Üzerine yaz", "Overwrite"))) {
+            const char* go = p.exists ? tx("Üzerine yaz", "Overwrite") : tx("Yine de kur", "Install anyway");
+            if (risky ? ui::danger_button(go) : ui::primary_button(go)) {
                 g.pending.erase(g.pending.begin());
                 queue_install({ { {}, true, p } });
                 ImGui::CloseCurrentPopup();

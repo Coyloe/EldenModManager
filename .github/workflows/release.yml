@@ -1,0 +1,74 @@
+# Builds the installer on GitHub's own machines, runs the tests and signs the result with a public "build proof"
+# (an artifact attestation): anyone can check that EldenModManager-Setup.exe came from this source code and from
+# this workflow, not from somebody's computer. Runs when a version tag (v1.2.3) is pushed, or by hand from the
+# Actions tab. The release it creates is a DRAFT: nothing is public until the owner presses "Publish".
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write      # lets GitHub sign the build proof
+      attestations: write  # stores the build proof
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release
+
+      - name: Test
+        run: |
+          .\build\Release\selftest.exe
+          .\build\Release\manager_tests.exe
+
+      - name: Collect the installer and its fingerprint
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build\Release\EldenModManager-Setup.exe dist\
+          $h = (Get-FileHash dist\EldenModManager-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  EldenModManager-Setup.exe" | Out-File -Encoding ascii dist\SHA256SUMS.txt
+
+      - name: Build proof (attestation)
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/EldenModManager-Setup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: dist/*
+          if-no-files-found: error
+
+  draft-release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # only this job may create the (draft) release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer
+          path: dist
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/EldenModManager-Setup.exe dist/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --draft --title "$TAG" \
+            --notes "Built by GitHub from this tag. Check the download: \`gh attestation verify EldenModManager-Setup.exe --repo $GITHUB_REPOSITORY\`"

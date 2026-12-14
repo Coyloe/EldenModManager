@@ -105,6 +105,8 @@ std::wstring fold(const std::string& s);         // lower case for searching, Tu
 float draw_search_box(char* query, size_t size, float width); // "Mod ara…"; returns the height it took
 void ask_delete_mod(const mgr::ModEntry& m);    // mod_dialogs.cpp: opens the delete confirmation
 void apply_mod_dialog();                        // mod_dialogs.cpp: carries out a confirmed popup; before the panels are drawn
+void draw_config_buttons(const mgr::ModEntry& m); // config_view.cpp: one button per settings file of the mod
+void draw_config_editor();                        // config_view.cpp: the editor popup
 void draw_mod_dialogs();                        // mod_dialogs.cpp: rename / new folder / delete popups
 
 // model_view.cpp

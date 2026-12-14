@@ -145,6 +145,19 @@ cmake --build build --config Release
 The installer is written to `build\Release\EldenModManager-Setup.exe`. Add `-DEMM_OFFLINE=ON` to the first
 command to build the Nexus edition.
 
+## Check your download
+
+Releases built by GitHub carry a public proof that the installer came from this source code and not from
+somebody's computer. With the [GitHub CLI](https://cli.github.com/) installed:
+
+```
+gh attestation verify EldenModManager-Setup.exe --repo Coyloe/EldenModManager
+```
+
+`SHA256SUMS.txt` next to the download lists its fingerprint too. The manager also refuses to copy its loader or
+EAC switch file into your game if that file is not the one shipped with it. Only download from this page or the
+Nexus page, and only install mods from places you trust: a mod is a program that runs on your PC.
+
 ## License
 
 GNU General Public License v3.0 (see [`LICENSE`](LICENSE)), without any warranty. Bundled third-party work keeps its

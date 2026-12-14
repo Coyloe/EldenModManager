@@ -31,6 +31,19 @@
 
 Windows ve oyunun Steam sürümü gerekir. Program kod imzalı olmadığı için Windows ilk açılışta uyarabilir.
 
+## İndirdiğin dosyayı kontrol et
+
+GitHub'ın kendi bilgisayarlarında derlenen sürümler, kurulum dosyasının bu kaynak koddan çıktığını gösteren herkese
+açık bir kanıt taşır. [GitHub CLI](https://cli.github.com/) kuruluysa:
+
+```
+gh attestation verify EldenModManager-Setup.exe --repo Coyloe/EldenModManager
+```
+
+İndirmenin yanındaki `SHA256SUMS.txt` dosyası da parmak izini verir. Program, kendi loader'ını ya da EAC anahtar
+dosyasını, yanındaki dosya kendisiyle gelen dosya değilse oyun klasörüne kopyalamaz. Yalnızca bu sayfadan ya da Nexus
+sayfasından indir; modlar da bilgisayarında çalışan programlardır, sadece güvendiğin yerden kur.
+
 ---
 
 <div align="center">
