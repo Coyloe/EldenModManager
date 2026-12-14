@@ -1,12 +1,13 @@
 # Builds the installer on GitHub's own machines, runs the tests and signs the result with a public "build proof"
 # (an artifact attestation): anyone can check that EldenModManager-Setup.exe came from this source code and from
-# this workflow, not from somebody's computer. Runs when a version tag (v1.2.3) is pushed, or by hand from the
+# this workflow, not from somebody's computer. Runs when a version tag (v1.2.3) or the build-check branch is pushed, or by hand from the
 # Actions tab. The release it creates is a DRAFT: nothing is public until the owner presses "Publish".
 name: release
 
 on:
   push:
     tags: ['v*']
+    branches: ['build-check'] # push this branch to test the build; no release is made from it
   workflow_dispatch:
 
 permissions:
