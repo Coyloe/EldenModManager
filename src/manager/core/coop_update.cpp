@@ -1,6 +1,7 @@
 #include "lang.h"
 #include "coop_update.h"
 #include "updates.h"
+#include "manager/core/manager_core.h"
 
 #include <bcrypt.h>
 #ifndef EMM_OFFLINE
@@ -107,20 +108,7 @@ std::string http_get(const std::wstring& url, size_t limit, std::string& body, C
 
 bool unpack(const fs::path& zip, const fs::path& to)
 {
-    wchar_t sys[MAX_PATH];
-    GetSystemDirectoryW(sys, MAX_PATH); // Windows' own tar.exe: reads zip, refuses ".." entries
-    std::wstring cmd = L"\"" + std::wstring(sys) + L"\\tar.exe\" -xf \"" + zip.native() + L"\" -C \"" + to.native() + L"\"";
-    STARTUPINFOW si { sizeof(si) };
-    PROCESS_INFORMATION pi {};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        return false;
-    }
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return code == 0;
+    return run_tar(L"-xf \"" + zip.native() + L"\" -C \"" + to.native() + L"\"");
 }
 
 // Copies the launcher and the SeamlessCoop folder, nothing else.

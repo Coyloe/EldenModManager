@@ -5,24 +5,6 @@
 
 namespace mgr {
 
-static bool run_tar(const std::wstring& args)
-{
-    wchar_t sys[MAX_PATH];
-    GetSystemDirectoryW(sys, MAX_PATH);
-    std::wstring cmd = L"\"" + std::wstring(sys) + L"\\tar.exe\" " + args;
-    STARTUPINFOW si { sizeof(si) };
-    PROCESS_INFORMATION pi {};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        return false;
-    }
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return code == 0;
-}
-
 std::string make_mod_backup(const fs::path& game_dir, const fs::path& dest_dir, fs::path* out)
 {
     std::error_code ec;

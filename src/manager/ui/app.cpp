@@ -8,6 +8,7 @@
 #include "theme.h"
 #include "integrity.h" // build-time fingerprints of dinput8.dll and eac_off_stub.exe
 #include "manager/core/coop_update.h" // sha256_file
+#include "manager/core/updates.h" // parse_github_repo
 
 #include <algorithm>
 #include <cfloat>
@@ -553,7 +554,7 @@ void app_init(HWND hwnd)
         g.after_launch = std::clamp(atoi(v->c_str()), 0, 3);
     }
     if (const auto* v = ini_get(ini, "manager", "update_repo")) {
-        g.update_repo = *v;
+        g.update_repo = mgr::parse_github_repo(*v);
     }
     if (const auto* v = ini_get(ini, "manager", "guide_done")) {
         g.guide_done = *v == "1";

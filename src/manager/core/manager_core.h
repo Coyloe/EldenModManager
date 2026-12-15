@@ -8,6 +8,9 @@
 
 namespace mgr {
 
+// Runs Windows' own tar.exe with these arguments; false on failure or after 10 minutes (the process is then killed).
+bool run_tar(const std::wstring& args);
+
 // --- game.cpp ---
 // "path" values of Steam's libraryfolders.vdf, unescaped.
 std::vector<fs::path> parse_steam_libraries(std::string_view vdf);

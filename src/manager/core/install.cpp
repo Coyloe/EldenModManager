@@ -39,23 +39,31 @@ static bool is_loader_dll(const fs::path& p)
     return lower(p.filename()) == L"dinput8.dll";
 }
 
-// tar.exe ships with Windows 10+ and reads zip. Like any bsdtar it refuses absolute and ".." entry paths.
-static bool extract_zip(const fs::path& zip, const fs::path& to)
+// tar.exe ships with Windows 10+ and reads zip, 7z and rar. Like any bsdtar it refuses absolute and ".." entry paths.
+bool run_tar(const std::wstring& args)
 {
     wchar_t sys[MAX_PATH];
     GetSystemDirectoryW(sys, MAX_PATH);
-    std::wstring cmd = L"\"" + std::wstring(sys) + L"\\tar.exe\" -xf \"" + zip.native() + L"\" -C \"" + to.native() + L"\"";
+    std::wstring cmd = L"\"" + std::wstring(sys) + L"\\tar.exe\" " + args;
     STARTUPINFOW si { sizeof(si) };
     PROCESS_INFORMATION pi {};
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
         return false;
     }
-    WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
+    if (WaitForSingleObject(pi.hProcess, 10 * 60 * 1000) == WAIT_OBJECT_0) { // a hung or bomb archive must not freeze the app forever
+        GetExitCodeProcess(pi.hProcess, &code);
+    } else {
+        TerminateProcess(pi.hProcess, 1);
+    }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return code == 0;
+}
+
+static bool extract_zip(const fs::path& zip, const fs::path& to)
+{
+    return run_tar(L"-xf \"" + zip.native() + L"\" -C \"" + to.native() + L"\"");
 }
 
 // DLLs the game loads by name from its own folder (ReShade, upscalers, hook DLLs): they only work there.
