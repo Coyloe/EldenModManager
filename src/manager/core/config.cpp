@@ -156,6 +156,81 @@ bool set_enabled(const fs::path& game_dir, const ModEntry& mod, bool enabled)
     return save(game_dir, mods, mod.kind == ModKind::Files && has_section(ini, "files"), false);
 }
 
+bool set_coop_enabled(const fs::path& game_dir, const ModEntry& mod, bool enabled)
+{
+    const Ini ini = read_ini(config_file(game_dir));
+    auto mods = scan_mods(game_dir, coop_ini(ini), SessionLog {});
+    auto it = find_entry(mods, mod);
+    if (it == mods.end()) {
+        return false;
+    }
+    it->enabled = enabled;
+    // "*" is no file name: it keeps the section there when nothing is off, so co-op stays separate.
+    std::vector<std::string> off { "*" };
+    for (const auto& m : mods) {
+        if (!m.enabled) {
+            off.push_back(m.name);
+        }
+    }
+    std::string text = set_section_lines(read_text(config_file(game_dir)), "disabled_coop", off);
+    // With a [files] list, a folder missing from it loads in neither mode: list it, and keep it off outside co-op.
+    const bool unlisted = enabled && mod.kind == ModKind::Files && has_section(ini, "files") && !ini_get(ini, "files", mod.name);
+    if (unlisted) {
+        std::vector<std::string> files, main_off;
+        for (const auto& [name, value] : ini.at("files")) {
+            files.push_back(name + " = " + value);
+        }
+        files.push_back(mod.name + " = " + path_for_config(game_dir, it->path));
+        if (const auto d = ini.find("disabled"); d != ini.end()) {
+            for (const auto& [name, _] : d->second) {
+                main_off.push_back(name);
+            }
+        }
+        main_off.push_back(mod.name);
+        text = set_section_lines(set_section_lines(text, "files", files), "disabled", main_off);
+    }
+    return write_text(config_file(game_dir), text);
+}
+
+bool set_config_key(const fs::path& game_dir, const std::string& section, const std::string& key, const std::optional<std::string>& value)
+{
+    const Ini ini = read_ini(config_file(game_dir));
+    std::vector<std::string> lines;
+    if (const auto it = ini.find(section); it != ini.end()) {
+        for (const auto& [name, v] : it->second) {
+            if (_stricmp(name.c_str(), key.c_str()) != 0 && _stricmp(name.c_str(), (key + ".dll").c_str()) != 0) {
+                lines.push_back(v.empty() ? name : name + " = " + v);
+            }
+        }
+    }
+    if (value) {
+        lines.push_back(value->empty() ? key : key + " = " + *value);
+    }
+    return write_text(config_file(game_dir), set_section_lines(read_text(config_file(game_dir)), section, lines));
+}
+
+bool remove_config_section(const fs::path& game_dir, const std::string& section)
+{
+    const std::string text = read_text(config_file(game_dir));
+    const std::string header = "[" + section + "]";
+    std::string out;
+    bool inside = false;
+    for (size_t pos = 0; pos < text.size();) {
+        size_t end = text.find('\n', pos);
+        end = end == std::string::npos ? text.size() : end + 1;
+        const std::string line = text.substr(pos, end - pos);
+        pos = end;
+        const size_t first = line.find('[');
+        if (first != std::string::npos && line.find_first_not_of(" \t\xEF\xBB\xBF") == first) {
+            inside = _strnicmp(line.c_str() + first, header.c_str(), header.size()) == 0;
+        }
+        if (!inside) {
+            out += line;
+        }
+    }
+    return out == text || write_text(config_file(game_dir), out);
+}
+
 bool move_mod(const fs::path& game_dir, const ModEntry& mod, int delta)
 {
     auto mods = scan_mods(game_dir, read_ini(config_file(game_dir)), SessionLog {});
@@ -275,6 +350,7 @@ bool remove_mod(const fs::path& game_dir, const ModEntry& mod, bool to_recycle_b
     const Ini ini = read_ini(config_file(game_dir));
     std::string text = read_text(config_file(game_dir));
     text = without_keys(text, ini, "disabled", { mod.name });
+    text = without_keys(text, ini, "disabled_coop", { mod.name });
     text = without_keys(text, ini, "loadorder", { mod.name, mod.name + ".dll" });
     text = without_keys(text, ini, "files", { mod.name });
     text = without_keys(text, ini, "savefile", { mod.name });
@@ -398,6 +474,7 @@ std::string rename_mod(const fs::path& game_dir, const ModEntry& mod, const std:
         }
     };
     rekey("disabled", { "" }, twin);
+    rekey("disabled_coop", { "" }, twin);
     if (dll) {
         rekey("loadorder", { "", ".dll" }, false);
     } else {

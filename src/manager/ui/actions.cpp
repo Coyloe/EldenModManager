@@ -96,7 +96,7 @@ void install_worker(InstallJob* j)
         d.plan = it.ready ? it.plan : mgr::plan_install(j->game, it.path);
         if (!d.plan.error.empty()) {
             d.text = u8(it.path.filename().native()) + ": " + d.plan.error + " ";
-        } else if ((d.plan.exists || !d.plan.programs.empty()) && !it.ready) {
+        } else if ((d.plan.exists || !d.plan.programs.empty() || d.plan.own_regulation || !d.plan.clash_mods.empty()) && !it.ready) {
             d.state = 3;
         } else {
             d.state = mgr::run_install(j->game, d.plan, j->previews) ? 1 : 2;
@@ -637,6 +637,7 @@ LogLine explain(const std::string& line)
     if (starts(line, "Found ") && line.ends_with(" DLL mods")) {
         return { tx("BİLGİ", "INFO"), line.substr(6, line.size() - 15) + tx(" DLL mod bulundu", " DLL mod(s) found"), line, ui::col::info };
     }
+    if (starts(line, "Co-op mod list")) return { tx("BİLGİ", "INFO"), tx("Co-op oturumu: co-op mod listesi kullanıldı", "Co-op session: the co-op mod list was used"), line, ui::col::info };
     if (starts(line, "No file mods found")) return { tx("BİLGİ", "INFO"), tx("Açık (DLL olmayan) mod yok; dosya kancaları kurulmadı", "No file (non-DLL) mods are on; file hooks were not installed"), line, ui::col::info };
     if (starts(line, "Folder unreadable: ")) return { tx("UYARI", "WARNING"), tx("Klasör okunamadı: ", "Could not read the folder: ") + line.substr(19), line, ui::col::orange };
     return { "", line, line, ui::col::text2 };
@@ -703,6 +704,15 @@ std::string build_report()
 
 void draw_log(float height)
 {
+    static int page = 0; // 0 last session, 1 history
+    const float y = ImGui::GetCursorPosY();
+    const char* const pages[] = { tx("Son oturum", "Last session"), tx("Geçmiş", "History") };
+    ui::segmented("log_page", &page, pages, 2);
+    height -= ImGui::GetCursorPosY() - y;
+    if (page == 1 && g.game_dir) {
+        draw_history(height);
+        return;
+    }
     ui::begin_card("log", ImVec2(0, height));
     if (g.log_lines.empty()) {
         ui::text2(tx("Günlük yok: oyun bu loader ile henüz açılmadı.", "No log: the game has not been started with this loader yet."));
@@ -814,7 +824,22 @@ void draw_modals()
             const mgr::InstallPlan p = g.pending.front();
             const bool risky = !p.programs.empty();
             popup_title(risky ? tx("Güvenlik uyarısı: \"", "Security warning: \"") + p.name + tx("\" program içeriyor", "\" contains programs")
-                              : "\"" + p.name + tx("\" zaten kurulu", "\" is already installed"));
+                : p.exists    ? "\"" + p.name + tx("\" zaten kurulu", "\" is already installed")
+                              : "\"" + p.name + tx("\": kurmadan önce bak", "\": check before installing"));
+            if (p.own_regulation) {
+                ui::text2(tx("Kendi regulation.bin dosyasını getiriyor: eşya ve düşman değerlerini değiştirir, aynı anda yalnız birininki geçerli olur.",
+                    "It brings its own regulation.bin: that changes item and enemy values, and only one mod's can apply."));
+            }
+            if (!p.clash_mods.empty()) {
+                std::string names;
+                for (const auto& n : p.clash_mods) {
+                    names += (names.empty() ? "" : ", ") + n;
+                }
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
+                ImGui::TextUnformatted((std::to_string(p.clash_files) + tx(" dosya şu modlarla çakışıyor: ", " files clash with: ") + names).c_str());
+                ImGui::PopStyleColor();
+                ui::text2(tx("Çakışan dosyada listede önde olan modunki kullanılır.", "For a clashing file, the mod higher in priority wins."));
+            }
             if (risky) {
                 ui::text2(tx("Bir mod genellikle program ya da betik gerektirmez; virüsler de böyle gelir.", "A mod usually needs no program or script; viruses arrive this way too."));
                 ui::text2(tx("Yalnızca indirdiğin yere güveniyorsan kur. Emin değilsen dosyayı VirusTotal'da kontrol et.", "Install only if you trust where you got it. If unsure, check the file on VirusTotal."));

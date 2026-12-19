@@ -1,10 +1,23 @@
 #include "contract.h"
+#include "lang.h"
 #include "loader.h"
 
 #include <algorithm>
 #include <thread>
 
 using DllMod = DllModInfo;
+
+// A [required] mod that did not load: say so and stop, instead of letting the game start half-modded.
+static void stop_for_missing(const DllMod& mod, DWORD err)
+{
+    lang::english = !lang::system_is_turkish();
+    const std::wstring text = std::wstring(tx(L"Gerekli mod yüklenemedi: ", L"A required mod did not load: ")) + wide(mod.name)
+        + tx(L"\n\nWindows hata kodu: ", L"\n\nWindows error code: ") + std::to_wstring(err)
+        + tx(L"\n\nOyun kapatılıyor. Modu düzeltin ya da mod_loader_config.ini içindeki [required] listesinden çıkarın.",
+            L"\n\nThe game will close. Fix the mod, or remove it from [required] in mod_loader_config.ini.");
+    MessageBoxW(nullptr, text.c_str(), L"" LOADER_PRODUCT, MB_OK | MB_ICONERROR | MB_SYSTEMMODAL);
+    TerminateProcess(GetCurrentProcess(), 1);
+}
 
 static void load_one(const DllMod& mod)
 {
@@ -15,8 +28,11 @@ static void load_one(const DllMod& mod)
         return;
     }
     DWORD err = GetLastError();
-    // Log only: a system-modal box here would freeze the game's thread. The manager shows FAILED lines.
+    // A normal mod only gets a log line (a box would freeze the game's thread); the manager shows FAILED lines.
     log_line(LOG_FAILED "\t%s\t%lu", mod.name.c_str(), err);
+    if (mod.required) {
+        stop_for_missing(mod, err);
+    }
 }
 
 void load_file_mod_dlls(const std::vector<FileRoot>& roots)
@@ -49,6 +65,9 @@ void load_dll_mods(const fs::path& mods_dir, const Ini& ini)
 {
     std::vector<DllMod> mods = list_dll_mods(mods_dir, ini);
     std::erase_if(mods, [](const DllMod& m) { return m.disabled; });
+    if (!order_by_dependencies(mods, ini)) {
+        log_line("[load_after] / [load_before] rules form a loop, the loop's rules were skipped");
+    }
     log_line("Found %zu DLL mods", mods.size());
 
     auto later = std::find_if(mods.begin(), mods.end(), [](const DllMod& m) { return m.order != 0; });

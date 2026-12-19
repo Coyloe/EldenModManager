@@ -1,6 +1,6 @@
 #include "lang.h"
 #include "app_state.h"
-#include "settings.h"
+#include "rs_bridge.h"
 #include "theme.h"
 #include "manager/core/mod_backup.h"
 
@@ -51,7 +51,9 @@ std::string size_text(uintmax_t bytes)
 
 } // namespace
 
-void draw_settings_mod_backup()
+extern "C" {
+
+void emm_mod_backup_poll(void)
 {
     if (g_done.exchange(false)) {
         g.message = g_result.empty() ? (g_was_restore ? tx("Modlar yedekten geri yüklendi.", "Mods restored from the backup.") : tx("Mod yedeği alındı.", "Mod backup created.")) : g_result;
@@ -65,39 +67,52 @@ void draw_settings_mod_backup()
         g_list = mgr::list_mod_backups(backup_dir());
         g_list_dirty = false;
     }
-    begin_setting("set_mod_backup", tx("Mod yedeği", "Mod backup"),
-        tx("Mod klasörünü ve yükleyici ayarını tek bir zip dosyasına toplar. Oyun dosyaları ve kayıtlar dahil değildir. "
-        "Geri yüklerken aynı adlı dosyaların üstüne yazılır, yedekte olmayan modlar silinmez.", "Packs the mod folder and loader settings into one zip file. Game files and saves are not included. Restoring overwrites files with the same name; mods that are not in the backup are not deleted."));
-    const bool can = !g_busy && !g.running;
-    if (ui::button(g_busy ? tx("Çalışıyor…", "Working…") : tx("Modları yedekle", "Back up mods"), can)) {
-        start_job(false, {});
-    }
-    if (g.running) {
-        ImGui::SameLine();
-        ImGui::TextDisabled(tx("Oyun açıkken kullanılamaz.", "Not available while the game is running."));
-    }
-    const int shown = (int)std::min<size_t>(g_list.size(), 3);
-    for (int i = 0; i < shown; ++i) {
-        const mgr::ModBackup& b = g_list[i];
-        ImGui::PushID(i);
-        ImGui::AlignTextToFramePadding();
-        ImGui::Text("%s  ·  %s", b.when.c_str(), size_text(b.size).c_str());
-        ImGui::SameLine();
-        const bool asking = g_confirm == b.name;
-        if (ui::button(asking ? tx("Emin misin? Evet", "Are you sure? Yes") : tx("Geri yükle", "Restore"), can)) {
-            if (asking) {
-                g_confirm.clear();
-                start_job(true, b.file);
-            } else {
-                g_confirm = b.name;
-            }
-        }
-        ImGui::SameLine();
-        if (ui::button(tx("Klasörde göster", "Show in folder"))) {
-            const std::wstring arg = L"/select,\"" + b.file.native() + L"\"";
-            ShellExecuteW(g.hwnd, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
-        }
-        ImGui::PopID();
-    }
-    ui::end_card();
 }
+
+void emm_mod_backup_state(EmmModBackupState* out)
+{
+    *out = { g_busy, !g_busy && !g.running, g.running, (int32_t)std::min<size_t>(g_list.size(), 3) };
+}
+
+bool emm_mod_backup_row(int32_t index, EmmModBackupRow* out)
+{
+    static std::string when, size;
+    if (index < 0 || (size_t)index >= g_list.size()) {
+        return false;
+    }
+    const mgr::ModBackup& b = g_list[index];
+    when = b.when;
+    size = size_text(b.size);
+    *out = { when.c_str(), size.c_str(), g_confirm == b.name };
+    return true;
+}
+
+void emm_mod_backup_start(void)
+{
+    start_job(false, {});
+}
+
+// The first click asks, the second one restores.
+void emm_mod_backup_restore_click(int32_t index)
+{
+    if (index < 0 || (size_t)index >= g_list.size()) {
+        return;
+    }
+    const mgr::ModBackup& b = g_list[index];
+    if (g_confirm == b.name) {
+        g_confirm.clear();
+        start_job(true, b.file);
+    } else {
+        g_confirm = b.name;
+    }
+}
+
+void emm_mod_backup_show(int32_t index)
+{
+    if (index >= 0 && (size_t)index < g_list.size()) {
+        const std::wstring arg = L"/select,\"" + g_list[index].file.native() + L"\"";
+        ShellExecuteW(g.hwnd, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
+    }
+}
+
+} // extern "C"

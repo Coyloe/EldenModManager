@@ -6,9 +6,9 @@ void begin_setting(const char* id, const char* name, const char* explanation);
 // A grey heading over a group of cards.
 void settings_heading(const char* text);
 
-void draw_settings_behavior(); // settings_behavior.cpp: after launch, confirm delete, animations, reset
-void draw_settings_backups();  // settings_backups.cpp: automatic save backup, how many to keep, open folders
-void draw_settings_mod_backup(); // mod_backup_view.cpp: zip of mods\ + config, restore
+// After launch, confirm delete, animations, reset: drawn from Rust (ui_rs\src\settings_behavior.rs, see rs_bridge.h).
+// Automatic save backup, how many to keep, open folders: drawn from Rust (ui_rs\src\settings_backups.rs).
+// "Mod yedeği" (zip of mods\ + config, restore): drawn from Rust (ui_rs\src\settings_mod_backup.rs); state and jobs in mod_backup_view.cpp.
 void draw_settings_self_update(); // self_update_view.cpp: the manager's own GitHub release check
 void draw_settings_profiles(); // settings_profiles.cpp: mod profiles, export / import
 void reload_profiles();        // profiles.ini changed elsewhere (a mod was renamed): read it again before showing it

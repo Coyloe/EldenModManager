@@ -24,6 +24,7 @@ void run_update_tests();            // update_tests.cpp
 void run_mod_backup_tests();        // mod_backup_tests.cpp
 void run_coop_tests();              // coop_tests.cpp
 void run_profile_tests();           // profile_tests.cpp
+void run_extras_tests();            // extras_tests.cpp
 
 void test_steam_ready_needs_a_live_steam_and_a_user()
 {
@@ -476,6 +477,37 @@ static void test_install_loader_copies_bundled_dll()
     CHECK(loader_state(game, ours) == LoaderState::Installed);
 }
 
+static void test_coop_list_is_separate_from_the_main_list()
+{
+    fs::path game = fresh_dir(L"toggle_coop");
+    touch(game / L"mods\\A.dll");
+    touch(game / L"mods\\B.dll");
+    touch(game / L"mods\\Z\\regulation.bin");
+    touch(game / L"mods\\Y\\parts\\x.dcx");
+    std::ofstream(game / L"mod_loader_config.ini") << "; keep me\n[files]\nZ = mods\\Z\n[disabled]\nB\n";
+    const auto coop = [&] { return scan_mods(game, coop_ini(read_ini(game / L"mod_loader_config.ini")), SessionLog {}); };
+    const auto on = [](const std::vector<ModEntry>& mods, const char* name) {
+        const ModEntry* m = find_mod(mods, name);
+        return m && m->enabled;
+    };
+    CHECK(on(coop(), "A") && !on(coop(), "B")); // no co-op list yet: the main switches
+
+    auto mods = coop();
+    CHECK(set_coop_enabled(game, *find_mod(mods, "B"), true));
+    CHECK(on(coop(), "B") && !on(scan(game), "B"));
+    mods = coop();
+    CHECK(set_coop_enabled(game, *find_mod(mods, "A"), false));
+    CHECK(!on(coop(), "A") && on(scan(game), "A"));
+
+    mods = coop();
+    CHECK(set_coop_enabled(game, *find_mod(mods, "Y"), true)); // unlisted folder: on in co-op only
+    CHECK(on(coop(), "Y") && !on(scan(game), "Y") && on(scan(game), "Z"));
+
+    CHECK(set_enabled(game, scan(game)[0], false)); // the main list never rewrites the co-op one
+    CHECK(on(coop(), "B") && on(coop(), "Y"));
+    CHECK(read_all(game / L"mod_loader_config.ini").find("; keep me") != std::string::npos);
+}
+
 int main(int argc, char** argv)
 {
     if (argc > 1) { // read only: a .sl2 / .co2 save, or the other-mods scan of a real game folder
@@ -487,6 +519,7 @@ int main(int argc, char** argv)
         }
         return 0;
     }
+    test_coop_list_is_separate_from_the_main_list();
     run_external_tests();
     run_conflict_tests();
     run_install_tests();
@@ -505,6 +538,7 @@ int main(int argc, char** argv)
     run_mod_backup_tests();
     run_coop_tests();
     run_profile_tests();
+    run_extras_tests();
     test_steam_ready_needs_a_live_steam_and_a_user();
     test_install_single_dll();
     test_install_wrapped_dll_with_its_folder();

@@ -255,7 +255,7 @@ void draw_model_view(const mgr::ModEntry& m, float w, float h)
         ImGui::AlignTextToFramePadding();
         ui::text_clipped(model_label(want), w); // long names end in "…"; the full name on hover
     }
-    draw_give_model(files[g_view.file], w);
+    draw_give_model(files, (size_t)g_view.file, w);
     ImGui::PopFont();
 }
 

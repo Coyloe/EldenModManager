@@ -636,7 +636,7 @@ static void handle_shortcuts()
     if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
         return;
     }
-    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false) && (g.tab == TabMods || g.tab == TabItems)) {
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false) && (g.tab == TabMods || g.tab == TabItems || g.tab == TabCoop)) {
         want_search_focus = true;
     }
     if (io.WantTextInput) {
@@ -731,7 +731,7 @@ void app_frame()
         }
         const std::string subtitles[] = { std::to_string(g.mods.size()) + tx_n(g.mods.size(), " mod  ·  ", " mod  ·  ", " mods  ·  ") + std::to_string(on) + tx(" açık", " on"),
             tx("Loader dışından kurulan modlar", "Mods installed outside the loader"), tx("Kayıt dosyaları ve yedekler", "Save files and backups"), tx("Açık oyundaki karakterine eşya ver", "Give items to your character in the running game"),
-            tx("Seamless Co-op şifresi ve ayarları", "Seamless Co-op password and settings"), tx("Son oyun oturumunun kaydı", "Record of the last game session"), tx("Görünüm, davranış, yedekler ve profiller", "Appearance, behavior, backups and profiles") };
+            tx("Co-op modları, şifresi ve ayarları", "Co-op mods, password and settings"), tx("Son oyun oturumunun kaydı", "Record of the last game session"), tx("Görünüm, davranış, yedekler ve profiller", "Appearance, behavior, backups and profiles") };
         const bool settings = g.tab == TabSettings || g.tab == TabCoop; // no mod folder buttons or status cards there
         draw_page_title(titles[g.tab], subtitles[g.tab], !settings);
         if (!settings) {

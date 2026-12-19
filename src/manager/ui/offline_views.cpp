@@ -4,6 +4,7 @@
 #include "app_state.h"
 #include "manager/core/coop_update.h"
 #include "manager/core/updates.h"
+#include "rs_bridge.h"
 #include "settings.h"
 #include "theme.h"
 
@@ -62,6 +63,13 @@ void draw_coop_update_card()
 void self_update_poll() { }
 void self_update_forget_status() { }
 void draw_settings_self_update() { }
+// The Rust page is linked in but never drawn here; these only satisfy the linker.
+extern "C" {
+void emm_self_update_state(EmmSelfUpdate* out) { *out = { "", "", false, false, false }; }
+void emm_self_update_set_repo(const char*) { }
+void emm_self_update_check(void) { }
+void emm_self_update_open_page(void) { }
+}
 
 // Mod links: kept and opened, never checked.
 void updates_poll()

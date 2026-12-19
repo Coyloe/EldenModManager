@@ -90,6 +90,35 @@ SessionLog read_session_log(const fs::path& game_dir)
     return parse_session_log(text.str());
 }
 
+std::vector<PlaySession> parse_session_history(std::string_view text)
+{
+    std::vector<size_t> starts;
+    const std::string_view tag = LOG_SESSION "\t";
+    for (size_t at = text.find(tag); at != std::string_view::npos; at = text.find(tag, at + 1)) {
+        if (at == 0 || text[at - 1] == '\n') {
+            starts.push_back(at);
+        }
+    }
+    std::vector<PlaySession> out;
+    for (size_t i = starts.size(); i-- > 0 && out.size() < 30;) {
+        const std::string_view part = text.substr(starts[i], (i + 1 < starts.size() ? starts[i + 1] : text.size()) - starts[i]);
+        out.push_back({ parse_session_log(part), part.find("\nCo-op mod list") != std::string_view::npos });
+    }
+    return out;
+}
+
+std::vector<PlaySession> read_session_history(const fs::path& game_dir)
+{
+    std::stringstream text;
+    for (const wchar_t* name : { L"mod_loader_history.txt", L"mod_loader_log.txt" }) {
+        std::ifstream in(game_dir / name, std::ios::binary);
+        if (in && in.peek() != std::char_traits<char>::eof()) {
+            text << in.rdbuf() << '\n';
+        }
+    }
+    return parse_session_history(text.str());
+}
+
 static size_t count_files(const fs::path& dir)
 {
     size_t n = 0;

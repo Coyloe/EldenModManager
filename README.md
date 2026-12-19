@@ -76,6 +76,7 @@
 ### 🎒 Items and co-op
 - Send weapons, armor, talismans, items and Ashes of War to your character (offline only)
 - Seamless Co-op password, rules and scaling; **Start with co-op**
+- A separate mod list for co-op, and an invite code to compare versions and mods with friends
 - Seamless Co-op is a separate mod and is **not included**
 
 </td>
@@ -86,6 +87,7 @@
 - Easy Anti-Cheat off for modding, on to play online
 - Start and close the game; opens Steam if needed
 - Text size, language and window behavior
+- Restore points for mods, settings and saves; session history
 
 </td>
 </tr>
@@ -135,7 +137,7 @@ Turn Easy Anti-Cheat back on with the Anti-cheat switch. Mods are then disabled.
 
 ## Build from source
 
-Needs Visual Studio 2022 Build Tools (C++) and CMake.
+Needs Visual Studio 2022 Build Tools (C++), CMake and Rust (`cargo`, used for some settings screens).
 
 ```powershell
 cmake -S . -B build

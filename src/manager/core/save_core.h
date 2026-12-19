@@ -82,6 +82,9 @@ std::string backup_save(const fs::path& backups, const SaveFile& save, const std
 std::vector<Backup> list_backups(const fs::path& backups, const SaveFile& save);
 // Temp file next to target, read back and checked, then swapped in. On any failure target is unchanged and no temp is left.
 std::string write_save_safely(const fs::path& target, const std::vector<uint8_t>& bytes);
+// Copies one of the account's saves over ER0000.<to_ext> beside it (normal <-> co-op). A save already there is
+// backed up first as "kopya-oncesi". "" or why nothing changed.
+std::string copy_save(const fs::path& backups, const SaveFile& from, const std::string& to_ext);
 // Same account only; the current save is first backed up as "geri-yukleme-oncesi".
 std::string restore_backup(const fs::path& backups, const Backup& backup, const SaveFile& target);
 bool delete_backup(const Backup& backup, bool to_recycle_bin);

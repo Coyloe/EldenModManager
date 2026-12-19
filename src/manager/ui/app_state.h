@@ -35,7 +35,9 @@ struct AppState {
     Ini ini;
     mgr::SessionLog log;
     std::vector<mgr::ModEntry> mods;
-    mgr::Conflicts conflicts;
+    std::vector<mgr::ModEntry> coop_mods; // mods as the co-op list switches them
+    std::map<std::string, size_t> coop_conflict_count;
+    mgr::Conflicts conflicts, coop_conflicts;
     std::map<std::string, size_t> conflict_count; // file mod name -> clashing files
     std::map<std::string, std::vector<fs::path>> disabled_files; // file mod name -> its switched-off files
     std::map<std::string, std::vector<std::string>> part_lines;   // file mod name -> one line per skin file
@@ -91,6 +93,11 @@ extern bool want_search_focus; // app.cpp: Ctrl+F; the search box of the open ta
 void rescan_mods();          // re-reads config, log and mods\ now
 void rescan_mods_if_changed();
 void draw_mods(float height);
+void draw_coop_mods(float height); // the same page over the co-op switches
+void draw_coop_friends(float height); // invite code, friend check, save copy
+void draw_settings_restore(); // restore points
+void draw_settings_loader();  // the loader's own options
+void draw_history(float height); // past sessions, on the log tab
 // List, draggable divider, detail panel; both pages share the remembered width.
 void draw_split(float height, void (*list)(float width, float height), void (*detail)(float height));
 bool is_selected(const mgr::ModEntry& m);
@@ -100,7 +107,7 @@ void draw_mod_files(const mgr::ModEntry& m); // mod_scan.cpp: "Dosyalar (n)", op
 void draw_preview(const mgr::ModEntry& m); // preview_view.cpp: the mod's 3D model view, when it has models
 
 // mod_list.cpp
-void draw_mod_list(float width, float height);  // search box, favorites, folders, mods
+void draw_mod_list(float width, float height, bool coop = false); // search box, favorites, folders, mods; coop: the co-op switches
 std::wstring fold(const std::string& s);         // lower case for searching, Turkish-aware
 float draw_search_box(char* query, size_t size, float width); // "Mod ara…"; returns the height it took
 void ask_delete_mod(const mgr::ModEntry& m);    // mod_dialogs.cpp: opens the delete confirmation
@@ -159,7 +166,7 @@ bool coop_has_update();
 void coop_update_shutdown();   // closing: stop a running download
 
 // crash_hunt.cpp: "Çökmeyi bul", finds the crashing mod by switching half of the suspects off
-void crash_hunt_start();
+void crash_hunt_start(bool coop = false);
 void crash_hunt_resume(); // at startup: a hunt left open by closing the manager
 bool crash_hunt_active();
 void draw_crash_hunt();
@@ -177,7 +184,8 @@ void draw_characters(float height, const save::SaveFile& file); // save_editor_v
 
 // items_view.cpp
 void draw_items(float height); // "Eşya ver": item search and give, to the running game
-void draw_give_model(const fs::path& model_file, float width); // "Karaktere ver" under the 3D view
+// "Karaktere ver" (the shown model) and "Hepsini ver" (every item of the mod's models) under the 3D view.
+void draw_give_model(const std::vector<fs::path>& model_files, size_t shown, float width);
 
 // settings_view.cpp
 void draw_settings(float height);

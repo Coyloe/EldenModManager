@@ -2,6 +2,7 @@
 #include "lang.h"
 #include "app_state.h"
 #include "host.h"
+#include "rs_bridge.h"
 #include "settings.h"
 #include "theme.h"
 
@@ -11,7 +12,9 @@ void begin_setting(const char* id, const char* name, const char* explanation)
 {
     ui::begin_card(id, ImVec2(0, 0), true);
     ImGui::TextUnformatted(name);
+    ImGui::PushTextWrapPos(0); // long explanations wrap at the card's edge
     ui::text2(explanation);
+    ImGui::PopTextWrapPos();
 }
 
 void settings_heading(const char* text)
@@ -53,11 +56,14 @@ void draw_settings(float height)
     ui::end_card();
 
     settings_heading(tx("Davranış", "Behavior"));
-    draw_settings_behavior();
+    emm_draw_settings_behavior();
     draw_settings_self_update();
     settings_heading(tx("Yedekler ve klasörler", "Backups and folders"));
-    draw_settings_backups();
-    draw_settings_mod_backup();
+    emm_draw_settings_backups();
+    emm_draw_settings_mod_backup();
+    draw_settings_restore();
+    settings_heading("Loader");
+    draw_settings_loader();
     settings_heading(tx("Profiller", "Profiles"));
     draw_settings_profiles();
 

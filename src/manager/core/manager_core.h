@@ -79,6 +79,14 @@ SessionLog parse_session_log(std::string_view text);
 std::string crash_code_text(const std::string& code);
 SessionLog read_session_log(const fs::path& game_dir);
 
+struct PlaySession {
+    SessionLog log;
+    bool coop = false;
+};
+// Every session in the history file and the current log, newest first, at most 30.
+std::vector<PlaySession> parse_session_history(std::string_view text);
+std::vector<PlaySession> read_session_history(const fs::path& game_dir);
+
 enum class ModKind { Dll, Files };
 enum class LastSession { NotSeen, Loaded, Failed };
 
@@ -117,6 +125,10 @@ struct InstallPlan {
     std::string savefile; // a me3 package's own save file ("ER0000.cnv"): written to [savefile] so the loader uses it
     // Programs and scripts among what would be copied (.exe, .bat, .ps1...): shown to the user before installing.
     std::vector<fs::path> programs;
+    // What it shares with installed mods, shown before installing.
+    bool own_regulation = false;         // brings its own regulation.bin
+    std::vector<std::string> clash_mods; // file mods holding one of the same files
+    size_t clash_files = 0;
 };
 // The savefile of the first .me3 profile in root or root\me3 that names a valid one, "" if none.
 std::string me3_savefile(const fs::path& root);
@@ -194,6 +206,12 @@ std::string part_slots(const ModEntry& mod);
 // Replaces the key lines of one section; comment lines stay; a missing section is appended.
 std::string set_section_lines(std::string_view ini_text, const std::string& section, const std::vector<std::string>& lines);
 bool set_enabled(const fs::path& game_dir, const ModEntry& mod, bool enabled);
+// Sets one "key = value" line of a section (value "" = a bare name); nullopt removes it. Keys match ignoring case.
+bool set_config_key(const fs::path& game_dir, const std::string& section, const std::string& key, const std::optional<std::string>& value);
+// Drops a whole section, header included.
+bool remove_config_section(const fs::path& game_dir, const std::string& section);
+// The same for the co-op list only ([disabled_coop]; it starts as a copy of [disabled]).
+bool set_coop_enabled(const fs::path& game_dir, const ModEntry& mod, bool enabled);
 // [savefile] mod_name = savefile: the loader opens that save instead of ER0000.sl2 while the mod is on.
 bool set_savefile(const fs::path& game_dir, const std::string& mod_name, const std::string& savefile);
 // delta -1 = up (earlier / higher priority), +1 = down. Moves within mods of the same kind.

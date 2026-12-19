@@ -3,6 +3,7 @@
 #include "lang.h"
 #include "app_state.h"
 #include "manager/core/updates.h"
+#include "rs_bridge.h"
 #include "settings.h"
 #include "theme.h"
 
@@ -20,8 +21,6 @@ std::string g_latest, g_error; // written by the worker, under g_mutex
 std::string g_seen;             // the newest tag as the window thread has taken it in
 std::string g_status;
 bool g_status_bad = false;
-char g_input[160] = "";
-bool g_input_loaded = false;
 
 void start_check()
 {
@@ -71,39 +70,32 @@ void self_update_poll()
 
 void draw_settings_self_update()
 {
-    if (!g_input_loaded) {
-        snprintf(g_input, sizeof g_input, "%s", g.update_repo.c_str());
-        g_input_loaded = true;
-    }
-    begin_setting("set_self_update", tx("Yönetici güncellemesi", "Manager updates"),
-        tx("Bu programın yayınlandığı GitHub deposunu yaz (sahip/depo ya da bağlantı). Başlangıçta yeni sürüm varsa haber verilir; "
-        "kurulum otomatik yapılmaz, indirme sayfası açılır.", "Enter the GitHub repository this program is published in (owner/repo or a link). You are told at start-up if there is a new version; nothing installs by itself, the download page opens."));
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::InputTextWithHint("##update_repo", tx("ör. kullanici/EldenModManager", "e.g. user/EldenModManager"), g_input, sizeof g_input);
-    if (ImGui::IsItemDeactivatedAfterEdit()) {
-        g.update_repo = mgr::parse_github_repo(g_input);
-        snprintf(g_input, sizeof g_input, "%s", g.update_repo.c_str());
-        g_status.clear();
-        save_settings();
-    }
-    if (ui::button(tx("Şimdi kontrol et", "Check now"), !g_busy && !g.update_repo.empty())) {
-        start_check();
-    }
-    const bool newer = !g_seen.empty() && mgr::tag_is_newer(g_seen, mgr::k_manager_version);
-    if (newer) {
-        ImGui::SameLine();
-        if (ui::primary_button(tx("İndirme sayfasını aç", "Open download page"))) {
-            const std::wstring url = L"https://github.com/" + std::wstring(g.update_repo.begin(), g.update_repo.end()) + L"/releases/latest";
-            ShellExecuteW(g.hwnd, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        }
-    }
-    if (!g_status.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, g_status_bad ? ui::col::red : ui::col::text2);
-        ImGui::TextWrapped("%s", g_status.c_str());
-        ImGui::PopStyleColor();
-    }
-    ui::end_card();
+    emm_draw_settings_self_update();
 }
+
+extern "C" {
+
+void emm_self_update_state(EmmSelfUpdate* out)
+{
+    *out = { g.update_repo.c_str(), g_status.c_str(), g_busy, !g_seen.empty() && mgr::tag_is_newer(g_seen, mgr::k_manager_version), g_status_bad };
+}
+
+void emm_self_update_set_repo(const char* typed)
+{
+    g.update_repo = mgr::parse_github_repo(typed);
+    g_status.clear();
+    save_settings();
+}
+
+void emm_self_update_check(void) { start_check(); }
+
+void emm_self_update_open_page(void)
+{
+    const std::wstring url = L"https://github.com/" + std::wstring(g.update_repo.begin(), g.update_repo.end()) + L"/releases/latest";
+    ShellExecuteW(g.hwnd, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+} // extern "C"
 
 void self_update_forget_status()
 {

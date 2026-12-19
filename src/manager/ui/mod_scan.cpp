@@ -156,6 +156,14 @@ void rescan_mods()
             ++g.conflict_count[name];
         }
     }
+    g.coop_mods = mgr::scan_mods(*g.game_dir, coop_ini(g.ini), g.log);
+    g.coop_conflict_count.clear();
+    g.coop_conflicts = mgr::find_conflicts(g.coop_mods);
+    for (const auto& [rel, holders] : g.coop_conflicts) {
+        for (const auto& name : holders) {
+            ++g.coop_conflict_count[name];
+        }
+    }
     g.disabled_files.clear();
     g_file_lists.clear();
     g.part_lines.clear();

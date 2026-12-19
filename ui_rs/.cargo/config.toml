@@ -1,0 +1,3 @@
+# The manager is built with the static CRT (/MT); the Rust side must use the same one.
+[build]
+rustflags = ["-C", "target-feature=+crt-static"]

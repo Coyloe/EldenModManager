@@ -16,6 +16,8 @@ enum Stage { Ready, Playing, Ask, Found };
 
 struct Hunt {
     bool active = false;
+    bool coop = false;         // the hunt switches the co-op list
+    bool had_section = false;  // [disabled_coop] was there before a co-op hunt
     int stage = Ready;
     int round = 1;
     bool seen = false;         // the game was seen running in this round
@@ -58,7 +60,7 @@ void save_state()
     }
     fs::create_directories(f.parent_path(), ec);
     std::ofstream o(f, std::ios::binary | std::ios::trunc);
-    o << "stage\t" << h.stage << "\nround\t" << h.round << "\nseen\t" << h.seen << "\nlog\t" << h.log_before << "\n";
+    o << "coop\t" << h.coop << "\nsection\t" << h.had_section << "\nstage\t" << h.stage << "\nround\t" << h.round << "\nseen\t" << h.seen << "\nlog\t" << h.log_before << "\n";
     for (const auto& k : h.original) {
         o << "O\t" << k << "\n";
     }
@@ -70,14 +72,16 @@ void save_state()
     }
 }
 
+const std::vector<mgr::ModEntry>& hunted() { return h.coop ? g.coop_mods : g.mods; }
+
 // One mod on or off, then the list is read again: a change can rename files and the entries are stale after it.
 void set_mod(const std::string& key, bool want)
 {
-    for (const auto& m : g.mods) {
+    for (const auto& m : hunted()) {
         if (key_of(m) != key) {
             continue;
         }
-        if (m.enabled != want && !mgr::set_enabled(*g.game_dir, m, want)) {
+        if (m.enabled != want && !(h.coop ? mgr::set_coop_enabled : mgr::set_enabled)(*g.game_dir, m, want)) {
             g.message = name_of(key) + tx(" değiştirilemedi (dosya kilitli olabilir).", " could not be changed (a file may be locked).");
         }
         rescan_mods();
@@ -102,6 +106,11 @@ void finish(const std::string& keep_off)
 {
     for (const auto& k : h.original) {
         set_mod(k, k != keep_off);
+    }
+    // Co-op followed the normal list before the hunt: give that back (unless a mod is to stay off in co-op).
+    if (h.coop && !h.had_section && keep_off.empty()) {
+        mgr::remove_config_section(*g.game_dir, "disabled_coop");
+        rescan_mods();
     }
     h = Hunt();
     save_state();
@@ -170,7 +179,11 @@ void crash_hunt_resume()
             continue;
         }
         const std::string tag = line.substr(0, t), val = line.substr(t + 1);
-        if (tag == "stage") {
+        if (tag == "coop") {
+            r.coop = val == "1";
+        } else if (tag == "section") {
+            r.had_section = val == "1";
+        } else if (tag == "stage") {
             r.stage = std::clamp(atoi(val.c_str()), 0, 3);
         } else if (tag == "round") {
             r.round = std::max(1, atoi(val.c_str()));
@@ -194,7 +207,7 @@ void crash_hunt_resume()
     h = r;
 }
 
-void crash_hunt_start()
+void crash_hunt_start(bool coop)
 {
     if (!g.game_dir || g.running) {
         g.message = tx("Önce oyunu kapat.", "Close the game first.");
@@ -209,7 +222,9 @@ void crash_hunt_start()
         return;
     }
     Hunt n;
-    for (const auto& m : g.mods) {
+    n.coop = coop;
+    n.had_section = g.ini.count("disabled_coop") > 0;
+    for (const auto& m : coop ? g.coop_mods : g.mods) {
         if (m.enabled) {
             n.original.push_back(key_of(m));
         }
@@ -261,8 +276,8 @@ void draw_crash_hunt()
             wrapped2(tx("Tur ", "Round ") + std::to_string(h.round) + tx("  ·  kalan şüpheli ", "  ·  suspects left: ") + std::to_string(h.suspects.size())
                 + tx(" mod  ·  en fazla ", "  ·  tries at most: ") + std::to_string(tries_left()) + tx(" deneme", ""));
             ImGui::Dummy(ImVec2(0, 10 * u));
-            if (ui::primary_button(launch_label(), !busy && !launch_waiting())) {
-                launch_clicked();
+            if (ui::primary_button(h.coop ? tx("Co-op ile başlat", "Start with co-op") : launch_label(), !busy && !launch_waiting())) {
+                h.coop ? launch_coop_clicked() : launch_clicked();
                 h.log_before = g.log.started;
                 h.stage = Playing;
                 h.seen = false;

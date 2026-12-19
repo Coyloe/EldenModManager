@@ -161,6 +161,22 @@ void test_write_safely_leaves_target_alone_on_failure()
     CHECK(read_bytes(target) == v2 && no_temp_left(dir));
 }
 
+void test_copy_save_backs_up_the_target_first()
+{
+    const fs::path root = fresh_dir(L"saves_copy"), backups = fresh_dir(L"saves_copy_bk");
+    const SaveFile normal = account(root, version(100));
+    const fs::path coop = normal.path.parent_path() / L"ER0000.co2";
+    CHECK(copy_save(backups, normal, "co2").empty() && read_bytes(coop) == version(100)); // no target yet: no backup
+    CHECK(list_backups(backups, { normal.steam_id, coop, {} }).empty());
+    write_file(coop, version(200));
+    CHECK(copy_save(backups, normal, "co2").empty() && read_bytes(coop) == version(100));
+    const auto saved = list_backups(backups, { normal.steam_id, coop, {} });
+    CHECK(saved.size() == 1 && read_bytes(saved[0].file) == version(200));
+    CHECK(!copy_save(backups, normal, "sl2").empty()); // onto itself
+    write_file(normal.path, { 1, 2, 3 });
+    CHECK(!copy_save(backups, normal, "co2").empty() && read_bytes(coop) == version(100)); // damaged source
+}
+
 } // namespace
 
 static void test_save_kind_names_the_owner()
@@ -177,6 +193,7 @@ static void test_save_kind_names_the_owner()
 
 void run_save_manager_tests()
 {
+    test_copy_save_backs_up_the_target_first();
     test_save_kind_names_the_owner();
     test_find_saves_lists_account_folders_newest_first();
     test_backup_then_restore_is_byte_identical();

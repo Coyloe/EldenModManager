@@ -195,6 +195,26 @@ std::string restore_backup(const fs::path& backups, const Backup& backup, const 
     return write_save_safely(target.path, bytes);
 }
 
+std::string copy_save(const fs::path& backups, const SaveFile& from, const std::string& to_ext)
+{
+    const std::vector<uint8_t> bytes = read_bytes(from.path);
+    if (const std::string e = validate_save(bytes); !e.empty()) {
+        return tx("Kaynak kayıt bozuk, kopyalanmadı: ", "The source save is damaged and was not copied: ") + e;
+    }
+    SaveFile target = from;
+    target.path = from.path.parent_path() / ::wide("ER0000." + to_ext);
+    std::error_code ec;
+    if (fs::exists(target.path, ec)) {
+        if (fs::equivalent(target.path, from.path, ec)) {
+            return tx("Kaynak ve hedef aynı dosya.", "Source and target are the same file.");
+        }
+        if (const std::string e = backup_save(backups, target, tx("kopya-oncesi", "before-copy"), false); !e.empty()) {
+            return tx("Hedef kaydın güvenlik yedeği alınamadı, kopyalanmadı: ", "Could not back up the target save, so nothing was copied: ") + e;
+        }
+    }
+    return write_save_safely(target.path, bytes);
+}
+
 bool delete_backup(const Backup& backup, bool to_recycle_bin)
 {
     return mgr::delete_paths({ backup.dir }, to_recycle_bin);

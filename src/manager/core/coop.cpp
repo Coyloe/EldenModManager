@@ -141,6 +141,7 @@ bool coop_save_extension_ok(std::string_view ext)
 bool launch_coop(const fs::path& game_dir)
 {
     SetEnvironmentVariableW(L"SteamAppId", L"1245620");
+    SetEnvironmentVariableW(L"EMM_COOP", L"1"); // the loader reads the co-op mod list; inherited by the game
     const std::wstring exe = (game_dir / L"ersc_launcher.exe").native();
     STARTUPINFOW si { sizeof(si) };
     PROCESS_INFORMATION pi {};

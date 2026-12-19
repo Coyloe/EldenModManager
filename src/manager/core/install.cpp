@@ -287,6 +287,46 @@ static std::vector<fs::path> find_programs(const std::vector<std::pair<fs::path,
     return out;
 }
 
+// Which installed file mods hold a file this package also brings, and whether it brings regulation.bin.
+static void find_clashes(const fs::path& mods, InstallPlan& p)
+{
+    const fs::path own = mods / wide(p.name);
+    std::vector<fs::path> files; // relative to the mod's folder
+    std::error_code ec;
+    for (const auto& [src, dst] : p.copies) {
+        const fs::path base = dst.lexically_relative(own);
+        if (!fs::is_directory(src, ec)) {
+            files.push_back(base);
+            continue;
+        }
+        for (fs::recursive_directory_iterator it(src, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code e2;
+            if (it->is_regular_file(e2)) {
+                files.push_back((base / it->path().lexically_relative(src)).lexically_normal());
+            }
+        }
+    }
+    p.own_regulation = std::any_of(files.begin(), files.end(), [](const fs::path& f) { return lower(f) == L"regulation.bin"; });
+    std::set<std::wstring> shared;
+    for (fs::directory_iterator it(mods, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        if (!it->is_directory(e2) || lower(it->path().filename()) == lower(wide(p.name))) {
+            continue;
+        }
+        bool clashes = false;
+        for (const auto& f : files) {
+            if (fs::is_regular_file(it->path() / f, e2)) {
+                clashes = true;
+                shared.insert(lower(f));
+            }
+        }
+        if (clashes) {
+            p.clash_mods.push_back(u8(it->path().filename().native()));
+        }
+    }
+    p.clash_files = shared.size();
+}
+
 InstallPlan plan_install(const fs::path& game_dir, const fs::path& input)
 {
     InstallPlan p;
@@ -343,6 +383,9 @@ InstallPlan plan_install(const fs::path& game_dir, const fs::path& input)
         return p;
     }
     p.programs = find_programs(p.copies);
+    if (p.kind == ModKind::Files && !p.game_folder) {
+        find_clashes(mods, p);
+    }
     p.exists = std::any_of(p.copies.begin(), p.copies.end(), [](const auto& c) { return fs::exists(c.second); });
     return p;
 }

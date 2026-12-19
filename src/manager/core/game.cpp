@@ -218,6 +218,7 @@ bool launch_game(const fs::path& game_dir, HANDLE* process)
 {
     // Without SteamAppId the exe restarts itself through Steam, which goes through the EAC launcher.
     SetEnvironmentVariableW(L"SteamAppId", L"1245620");
+    SetEnvironmentVariableW(L"EMM_COOP", nullptr); // left over from an earlier co-op start
     std::wstring exe = launch_target(game_dir).native();
     STARTUPINFOW si { sizeof(si) };
     PROCESS_INFORMATION pi {};

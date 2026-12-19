@@ -72,10 +72,23 @@ static const char* const DEFAULT_CONFIG = R"(; Elden Mod Loader
 load_delay = 5000
 ; 0 turns off the crash detector (a CRASH line in the log naming the DLL mod that likely crashed the game).
 crash_detector = 1
+; 1 skips the start-up logos and goes straight to the title screen. The window is black, not white, until the first frame.
+skip_logos = 0
 
 [loadorder]
 ; Lower loads first. 0 loads immediately, before the game starts running.
 ; MyMod.dll = 1
+
+[load_after]
+; A mod that must load after others (DLL names, comma separated). Loads later than them whatever its number above.
+; MyMod = OtherMod, AnotherMod
+
+[load_before]
+; A mod that must load before others.
+; MyMod = OtherMod
+
+[required]
+; One DLL mod name per line. If a listed mod fails to load, the game is closed with a message instead of starting.
 
 [files]
 ; Folders with game files laid out like the game data (e.g. parts\, regulation.bin).
@@ -120,6 +133,7 @@ static void init()
     const fs::path config = game_dir / L"mod_loader_config.ini";
     std::error_code ec;
 
+    log_keep_history(game_dir / L"mod_loader_log.txt", game_dir / L"mod_loader_history.txt");
     log_open(game_dir / L"mod_loader_log.txt");
     SYSTEMTIME t;
     GetLocalTime(&t);
@@ -130,9 +144,18 @@ static void init()
         std::ofstream(config) << DEFAULT_CONFIG;
     }
     fs::create_directories(mods_dir, ec);
-    const Ini ini = read_ini(config);
+    Ini ini = read_ini(config);
+    wchar_t flag[2];
+    const bool coop = GetEnvironmentVariableW(L"EMM_COOP", flag, 2) == 1;
+    if (coop) {
+        ini = coop_ini(std::move(ini));
+        log_line("Co-op mod list");
+    }
     if (const auto* off = ini_get(ini, "modloader", "crash_detector"); !off || *off != "0") {
         install_crash_handler(game_dir / L"mod_loader_log.txt");
+    }
+    if (const auto* on = ini_get(ini, "modloader", "skip_logos"); on && *on == "1") {
+        start_skip_logos();
     }
     if (auto it = ini.find("disabled"); it != ini.end()) {
         for (const auto& [name, _] : it->second) {
@@ -142,7 +165,8 @@ static void init()
 
     // No file mods means no file hooks: zero per-file-open cost.
     const auto roots = select_file_roots(game_dir, mods_dir, ini);
-    set_save_name(mod_save_name(roots, ini));
+    // Co-op keeps Seamless Co-op's own save: a mod's separate save file does not apply there.
+    set_save_name(coop ? std::wstring() : mod_save_name(roots, ini));
     if (build_file_index(game_dir, roots) > 0) {
         install_file_hooks();
     } else {

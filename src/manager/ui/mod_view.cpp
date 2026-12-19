@@ -72,9 +72,14 @@ const char* kind_label(const mgr::ModEntry& m)
 
 namespace {
 
+bool s_coop = false; // the detail panel is drawn for the co-op page: its switches and conflicts
+const std::vector<mgr::ModEntry>& shown_mods() { return s_coop ? g.coop_mods : g.mods; }
+const mgr::Conflicts& shown_conflicts() { return s_coop ? g.coop_conflicts : g.conflicts; }
+const std::map<std::string, size_t>& shown_counts() { return s_coop ? g.coop_conflict_count : g.conflict_count; }
+
 const mgr::ModEntry* selected_mod()
 {
-    for (const auto& m : g.mods) {
+    for (const auto& m : shown_mods()) {
         if (is_selected(m)) {
             return &m;
         }
@@ -114,14 +119,14 @@ namespace {
 void draw_overview(float height)
 {
     size_t on = 0, loaded = 0;
-    for (const auto& m : g.mods) {
+    for (const auto& m : shown_mods()) {
         on += m.enabled;
         loaded += m.enabled && m.last == mgr::LastSession::Loaded;
     }
-    draw_empty_state(height, tx("Modlarım", "My Mods"), tx("Ayrıntı için soldaki listeden bir mod seç.", "Pick a mod from the list on the left for details."),
-        { std::to_string(on) + " / " + std::to_string(g.mods.size()) + tx_n(g.mods.size(), " mod açık", " mod on", " mods on"),
+    draw_empty_state(height, s_coop ? tx("Co-op modları", "Co-op mods") : tx("Modlarım", "My Mods"), tx("Ayrıntı için soldaki listeden bir mod seç.", "Pick a mod from the list on the left for details."),
+        { std::to_string(on) + " / " + std::to_string(shown_mods().size()) + tx_n(shown_mods().size(), " mod açık", " mod on", " mods on"),
             tx("Son oturumda ", "Loaded last session: ") + std::to_string(loaded) + tx_n((size_t)loaded, " mod yüklendi", " mod", " mods"),
-            g.conflicts.empty() ? tx("Çakışan dosya yok", "No conflicting files") : std::to_string(g.conflicts.size()) + tx_n(g.conflicts.size(), " dosya çakışıyor", " file conflict", " file conflicts") });
+            shown_conflicts().empty() ? tx("Çakışan dosya yok", "No conflicting files") : std::to_string(shown_conflicts().size()) + tx_n(shown_conflicts().size(), " dosya çakışıyor", " file conflict", " file conflicts") });
 }
 
 // "126" -> "126: Belirtilen modül bulunamadı." in the system language.
@@ -141,7 +146,7 @@ std::string win32_text(const std::string& code)
 // The enabled file mod that gives the game this file now (first in priority order), or "" for the game's own.
 std::string serving_mod(const fs::path& rel)
 {
-    for (const auto& m : g.mods) {
+    for (const auto& m : shown_mods()) {
         std::error_code ec;
         if (m.kind == mgr::ModKind::Files && m.enabled && fs::is_regular_file(m.path / rel, ec)) {
             return m.name;
@@ -266,16 +271,19 @@ void draw_detail_body(const mgr::ModEntry& m)
     if (m.kind != mgr::ModKind::Files) {
         return;
     }
-    auto count = g.conflict_count.find(m.name);
-    if (m.enabled && count != g.conflict_count.end()) {
+    auto count = shown_counts().find(m.name);
+    if (m.enabled && count != shown_counts().end()) {
         ImGui::PushFont(ui::small_font());
         ui::text2((tx("Çakışan dosyalar (", "Conflicting files (") + std::to_string(count->second) + ")").c_str());
         ImGui::PushTextWrapPos(0);
         ui::text2(tx("Bu dosyaları birden fazla mod değiştiriyor; oyunda \"kazanır\" yazan modunki görünür. Başka bir modun "
                   "kazanması için listede ona sağ tıklayıp \"Öne al\"ı seç. Bir dosyayı burada kapatırsan diğer modunki kullanılır.", "More than one mod changes these files; the game shows the one marked \"wins\". For another mod to win, right-click it in the list and choose \"Move up\". If you turn a file off here, the other mod's file is used."));
+        if (s_coop) {
+            ui::text2(tx("Sıra değiştirmek için Modlarım sayfasını kullan.", "To change the order, use the My Mods page."));
+        }
         ImGui::PopTextWrapPos();
         ImGui::PopFont();
-        if (const auto reg = g.conflicts.find(L"regulation.bin"); reg != g.conflicts.end()
+        if (const auto reg = shown_conflicts().find(L"regulation.bin"); reg != shown_conflicts().end()
             && std::find(reg->second.begin(), reg->second.end(), m.name) != reg->second.end()) {
             ImGui::PushFont(ui::small_font());
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
@@ -284,7 +292,7 @@ void draw_detail_body(const mgr::ModEntry& m)
             ImGui::PopStyleColor();
             ImGui::PopFont();
         }
-        for (const auto& [rel, holders] : g.conflicts) {
+        for (const auto& [rel, holders] : shown_conflicts()) {
             if (std::find(holders.begin(), holders.end(), m.name) == holders.end()) {
                 continue;
             }
@@ -353,7 +361,8 @@ void draw_detail(float height)
     ui::end_card();
     if (g_disable_crashed) {
         g_disable_crashed = false;
-        after_change(mgr::set_enabled(*g.game_dir, *sel, false), tx("Aç/Kapat", "On/Off"));
+        const auto set = s_coop ? mgr::set_coop_enabled : mgr::set_enabled;
+        after_change(set(*g.game_dir, *sel, false), tx("Aç/Kapat", "On/Off"));
     } else if (g_file_action) {
         const std::string error = mgr::set_file_enabled(*sel, g_file_action->rel, g_file_action->enable);
         const fs::path flashed = g_file_action->rel;
@@ -399,7 +408,7 @@ void draw_split(float height, void (*list)(float width, float height), void (*de
     const float gap = 12 * u;
     const float avail = ImGui::GetContentRegionAvail().x;
     // 360 to 760 px, but never so wide that the list's columns are crushed.
-    const float lo = 360 * u, hi = std::max(lo, std::min(760 * u, avail - gap - 460 * u));
+    const float lo = 360 * u, hi = std::max(lo, std::min(760 * u, avail - gap - 640 * u));
     const float detail_w = std::clamp(g.detail_width > 0 ? g.detail_width * u : avail * 0.36f, lo, hi);
     list(avail - detail_w - gap, height);
     ImGui::SameLine(0, 0);
@@ -411,6 +420,15 @@ void draw_split(float height, void (*list)(float width, float height), void (*de
 void draw_mods(float height)
 {
     apply_mod_dialog();
-    draw_split(height, draw_mod_list, draw_detail);
+    draw_split(height, [](float w, float h) { draw_mod_list(w, h); }, draw_detail);
+    draw_mod_dialogs();
+}
+
+void draw_coop_mods(float height)
+{
+    apply_mod_dialog();
+    s_coop = true;
+    draw_split(height, [](float w, float h) { draw_mod_list(w, h, true); }, draw_detail);
+    s_coop = false;
     draw_mod_dialogs();
 }

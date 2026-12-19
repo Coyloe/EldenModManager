@@ -21,6 +21,7 @@
 - **Çökmeler:** modların yarısını kapata kapata sorunlu modu bulun.
 - **Kayıtlar:** elle ya da oyun açılışında otomatik yedekleyin, geri yükleyin, rün ve nitelikleri düzenleyin.
 - **Eşya ve co-op:** oyundaki karakterinize eşya verin; Seamless Co-op şifresi ve ayarları (mod pakete dahil değildir).
+- **Yeni:** co-op için ayrı mod listesi ve arkadaşlarla karşılaştırma için davet kodu; modlar, ayarlar ve kayıtlar için geri yükleme noktaları; oturum geçmişi.
 - **Oyun:** yükleyiciyi tek tıkla kurun, Easy Anti-Cheat'i kapatıp açın, oyunu başlatın.
 
 ## Kurulum

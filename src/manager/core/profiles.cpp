@@ -375,8 +375,10 @@ bool profile_matches(const Profile& profile, const std::vector<ModEntry>& mods)
     return p.turn_on.empty() && p.turn_off.empty() && p.missing.empty() && !p.reorder;
 }
 
-std::string apply_profile(const fs::path& game_dir, const Profile& profile)
+std::string apply_profile(const fs::path& game_dir, const Profile& profile, bool coop)
 {
+    const auto switched = [&] { return coop ? scan_mods(game_dir, coop_ini(read_ini(game_dir / L"mod_loader_config.ini")), SessionLog {}) : scan(game_dir); };
+    const auto set = coop ? set_coop_enabled : set_enabled;
     const fs::path config = game_dir / L"mod_loader_config.ini";
     std::error_code ec;
     const bool existed = fs::exists(config, ec);
@@ -386,13 +388,13 @@ std::string apply_profile(const fs::path& game_dir, const Profile& profile)
     }
     const std::string before = existed ? read_bytes(config) : std::string();
 
-    const ProfilePlan plan = plan_profile(profile, scan(game_dir));
+    const ProfilePlan plan = plan_profile(profile, switched());
     bool ok = true;
     for (const auto& m : plan.turn_off) {
-        ok = ok && set_enabled(game_dir, m, false);
+        ok = ok && set(game_dir, m, false);
     }
     for (const auto& m : plan.turn_on) {
-        ok = ok && set_enabled(game_dir, m, true);
+        ok = ok && set(game_dir, m, true);
     }
     ok = ok && reorder(game_dir, profile, ModKind::Dll) && reorder(game_dir, profile, ModKind::Files);
     std::string error;
@@ -400,7 +402,7 @@ std::string apply_profile(const fs::path& game_dir, const Profile& profile)
         error = tx("Profil uygulanamadı (dosya kilitli veya yazma izni yok).", "Could not apply the profile (file locked or no write permission).");
     } else {
         // Trust the result, not the return values: two mods sharing a name share one on / off line, for one.
-        const ProfilePlan left = plan_profile(profile, scan(game_dir));
+        const ProfilePlan left = plan_profile(profile, switched());
         if (!left.turn_on.empty() || !left.turn_off.empty() || left.reorder) {
             error = tx("Profil uygulanamadı: bazı modların durumu veya sırası ayarlanamıyor (aynı adlı iki mod olabilir).", "Could not apply the profile: the state or order of some mods cannot be set (two mods may share a name).");
         }

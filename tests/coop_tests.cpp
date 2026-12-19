@@ -1,5 +1,6 @@
 #include "check.h"
 #include "manager/core/coop.h"
+#include "manager/core/coop_share.h"
 #include "manager/core/coop_update.h"
 
 #include <iterator>
@@ -63,9 +64,41 @@ static void run_coop_update_tests()
     CHECK(slurp(game / L"ersc_launcher.exe") == "new");
 }
 
+static void run_coop_share_tests()
+{
+    const fs::path game = fresh_dir(L"coop_share");
+    touch(game / L"regulation.bin", "vanilla");
+    touch(game / L"SeamlessCoop" / L"ersc.dll", "dll");
+    touch(coop_settings_path(game), "cooppassword = a=b c\nallow_invaders = 0\nenemy_health_scaling = 35\ndefault_boot_master_volume = 5\n");
+    touch(game / L"mods" / L"Armor" / L"parts" / L"x.dcx", "abc");
+    std::vector<ModEntry> mods(1);
+    mods[0].name = "Armor";
+    mods[0].kind = ModKind::Files;
+    mods[0].path = game / L"mods" / L"Armor";
+    mods[0].enabled = true;
+
+    const CoopProfile a = local_coop_profile(game, mods, "1.17.2");
+    CHECK(a.mods.size() == 1 && a.settings.size() == 3 && !a.settings.count("default_boot_master_volume"));
+    const auto back = decode_invite("here: " + encode_invite(a).insert(20, "\r\n "));
+    CHECK(back && back->game == "1.17.2" && back->settings == a.settings && back->mods == a.mods && compare_coop(a, *back).empty());
+    CHECK(!decode_invite("") && !decode_invite("EMM1-!!!") && !decode_invite("hello"));
+
+    touch(mods[0].path / L"settings.ini", "mine"); // personal files do not count
+    CHECK(compare_coop(a, local_coop_profile(game, mods, "1.17.2")).empty());
+    touch(mods[0].path / L"regulation.bin", "modded");
+    const auto diff = compare_coop(a, local_coop_profile(game, mods, "1.16.1"));
+    CHECK(diff.size() == 3 && diff[0].kind == CoopDifference::Game && diff[1].kind == CoopDifference::Regulation && diff[2].kind == CoopDifference::ModDiffers);
+    mods[0].enabled = false;
+    CHECK(compare_coop(a, local_coop_profile(game, mods, "1.17.2")).back().kind == CoopDifference::OnlyMine);
+
+    const CoopValues bad = safe_coop_settings({ { "cooppassword", "a\nb" }, { "allow_invaders", "2" }, { "boss_health_scaling", "-1" }, { "save_file_extension", "sl2" } });
+    CHECK(bad.empty());
+}
+
 void run_coop_tests()
 {
     run_coop_update_tests();
+    run_coop_share_tests();
     const char* ini = "[GAMEPLAY]\r\n\r\n; 0=FALSE  1=TRUE\r\nallow_invaders = 1\r\nalways_spectate_on_death = 0 \r\n"
                       "[PASSWORD]\r\ncooppassword =\r\n[LANGUAGE]\r\nmod_language_override =";
     CoopValues v = parse_coop_settings(ini);

@@ -550,28 +550,55 @@ void step_pick(int d)
 
 } // namespace
 
-void draw_give_model(const fs::path& model_file, float width)
+void draw_give_model(const std::vector<fs::path>& model_files, size_t shown, float width)
 {
     if (g_items.empty()) {
         load_items();
         search();
     }
-    const Item* it = item_for_model(model_file);
-    const std::string why = it ? blocker() : tx("Bu modelin eşya listesinde karşılığı yok.", "This model has no matching entry in the item list.");
-    ui::set_next_button_width(width);
+    const Item* it = item_for_model(model_files[shown]);
+    std::vector<const Item*> all; // one of each item the mod's models belong to (a whole armor set at once)
+    for (const auto& file : model_files) {
+        const Item* x = item_for_model(file);
+        if (x && std::find(all.begin(), all.end(), x) == all.end()) {
+            all.push_back(x);
+        }
+    }
+    const std::string off = blocker();
+    const std::string why = it ? off : tx("Bu modelin eşya listesinde karşılığı yok.", "This model has no matching entry in the item list.");
+    static fs::path sent_all_for; // the mod (its first model) the last "give all" was for
+    const bool many = all.size() > 1;
+    const float each = many ? (width - ImGui::GetStyle().ItemSpacing.x) * 0.5f : width;
+    ui::set_next_button_width(each);
     if (ui::primary_button(tx("Karaktere ver", "Give to character"), why.empty())) {
         send_request(*it, 1);
+        sent_all_for.clear();
     }
-    if (!why.empty()) {
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
-        ui::text2(why.c_str());
-        ImGui::PopTextWrapPos();
-    } else if (g_sent_id == it->id) {
+    if (many) {
+        ImGui::SameLine();
+        const std::string label = tx("Hepsini ver (", "Give all (") + std::to_string(all.size()) + ")###give_all";
+        ui::set_next_button_width(each);
+        if (ui::button(label.c_str(), off.empty())) {
+            for (const Item* x : all) {
+                send_request(*x, 1);
+            }
+            g_sent = std::to_string(all.size()) + tx(" eşya", " items");
+            g_sent_id = 0;
+            sent_all_for = model_files.front();
+        }
+    }
+    const bool gave_all = off.empty() && sent_all_for == model_files.front() && g_sent_id == 0;
+    if (gave_all || (why.empty() && it && g_sent_id == it->id)) {
         const bool waiting = pending_requests() > 0;
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(waiting ? ui::col::text2 : ui::col::green));
-        ImGui::TextWrapped("%s", waiting ? tx("İstek bekliyor: karakter yüklenince verilecek.", "Request waiting: it will be given when the character loads.") : tx("Verildi. Envanterine bak.", "Given. Check your inventory."));
+        ImGui::TextWrapped("%s", waiting ? tx("İstek bekliyor: karakter yüklenince verilecek.", "Request waiting: it will be given when the character loads.")
+                : gave_all ? tx("Hepsi verildi. Envanterine bak.", "All given. Check your inventory.") : tx("Verildi. Envanterine bak.", "Given. Check your inventory."));
         ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+    } else if (!why.empty()) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+        ui::text2(why.c_str());
         ImGui::PopTextWrapPos();
     }
 }
@@ -761,8 +788,9 @@ void items_detail(float height)
 
     if (!it) {
         const ImVec2 at = ImGui::GetCursorScreenPos();
-        ImGui::SetCursorScreenPos(ImVec2(at.x + (w - 64 * u) * 0.5f, at.y + 40 * u));
-        ui::app_mark(64 * u, 0.9f);
+        const float mark = ImGui::GetFontSize() * 3.2f; // as draw_empty_state draws it on the other tabs
+        ImGui::SetCursorScreenPos(ImVec2(at.x + (w - mark) * 0.5f, at.y + 40 * u));
+        ui::app_mark(mark, 0.4f);
         ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + 124 * u));
         ImGui::PushFont(ui::title_font());
         const char* t = tx("Bir eşya seç", "Pick an item");

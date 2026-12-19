@@ -10,7 +10,7 @@
 namespace mgr {
 
 // This build of the manager; compared with the newest release tag of its own repository.
-inline constexpr const char* k_manager_version = "1.1.1";
+inline constexpr const char* k_manager_version = "1.2.0";
 
 struct ModSource {
     std::string repo;   // "owner/repo"

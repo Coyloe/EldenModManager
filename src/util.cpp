@@ -8,6 +8,28 @@
 #include <fstream>
 #include <mutex>
 
+void log_keep_history(const fs::path& log, const fs::path& history)
+{
+    constexpr size_t k_cap = 256 * 1024;
+    const auto read = [](const fs::path& f) {
+        std::ifstream in(f, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const std::string last = read(log);
+    if (last.empty()) {
+        return;
+    }
+    std::string all = read(history) + last;
+    if (all.back() != '\n') {
+        all += '\n';
+    }
+    if (all.size() > k_cap) { // keep the newer half, from a session line on
+        const size_t at = all.find("\nSESSION\t", all.size() - k_cap / 2);
+        all = at == std::string::npos ? last : all.substr(at + 1);
+    }
+    std::ofstream(history, std::ios::binary | std::ios::trunc) << all;
+}
+
 static FILE* g_log;
 static std::mutex g_log_mutex;
 
@@ -84,6 +106,16 @@ Ini read_ini(const fs::path& file)
 bool is_disabled(const Ini& ini, const std::string& name)
 {
     return ini_get(ini, "disabled", name) != nullptr;
+}
+
+Ini coop_ini(Ini ini)
+{
+    if (const auto it = ini.find("disabled_coop"); it != ini.end()) {
+        IniSection off = it->second;
+        std::erase_if(off, [](const auto& line) { return line.first == "*"; }); // only keeps the section there
+        ini["disabled"] = std::move(off);
+    }
+    return ini;
 }
 
 std::vector<FileRoot> select_file_roots(const fs::path& game_dir, const fs::path& mods_dir, const Ini& ini)
@@ -172,6 +204,7 @@ std::vector<DllModInfo> list_dll_mods(const fs::path& mods_dir, const Ini& ini)
         }
         DllModInfo mod { u8(e.path().stem().native()), e.path(), -1, false };
         mod.disabled = is_disabled(ini, mod.name);
+        mod.required = ini_get(ini, "required", mod.name) || ini_get(ini, "required", mod.name + ".dll");
 
         long long from_file;
         if (std::ifstream f(mods_dir / e.path().stem() / L"load.txt"); f >> from_file) {
@@ -199,6 +232,112 @@ std::vector<DllModInfo> list_dll_mods(const fs::path& mods_dir, const Ini& ini)
         return a.order != b.order ? a.order < b.order : _stricmp(a.name.c_str(), b.name.c_str()) < 0;
     });
     return mods;
+}
+
+// "Foo.dll" and "foo" name the same mod.
+static std::string mod_key(std::string_view name)
+{
+    std::string k(name);
+    std::transform(k.begin(), k.end(), k.begin(), [](unsigned char c) { return (char)tolower(c); });
+    if (k.size() > 4 && k.compare(k.size() - 4, 4, ".dll") == 0) {
+        k.resize(k.size() - 4);
+    }
+    return k;
+}
+
+bool order_by_dependencies(std::vector<DllModInfo>& mods, const Ini& ini)
+{
+    const size_t n = mods.size();
+    std::map<std::string, size_t> index;
+    for (size_t i = 0; i < n; ++i) {
+        index.emplace(mod_key(mods[i].name), i);
+    }
+
+    // after[i] = the mods that must load before mods[i]
+    std::vector<std::vector<size_t>> after(n);
+    auto add_rules = [&](const char* section, bool listed_goes_first) {
+        auto it = ini.find(section);
+        if (it == ini.end()) {
+            return;
+        }
+        for (const auto& [key, value] : it->second) {
+            auto self = index.find(mod_key(key));
+            if (self == index.end()) {
+                continue;
+            }
+            for (size_t from = 0; from <= value.size();) {
+                size_t to = value.find(',', from);
+                to = to == std::string::npos ? value.size() : to;
+                const size_t b = value.find_first_not_of(" \t", from);
+                const size_t e = value.find_last_not_of(" \t", to ? to - 1 : 0);
+                if (b != std::string::npos && b < to) {
+                    auto other = index.find(mod_key(std::string_view(value).substr(b, e - b + 1)));
+                    if (other != index.end() && other->second != self->second) {
+                        const size_t first = listed_goes_first ? self->second : other->second;
+                        const size_t second = listed_goes_first ? other->second : self->second;
+                        after[second].push_back(first);
+                    }
+                }
+                from = to + 1;
+            }
+        }
+    };
+    add_rules("load_after", false);
+    add_rules("load_before", true);
+
+    // Always place the earliest mod (in the incoming order) whose rules are met.
+    std::vector<size_t> sequence;
+    std::vector<bool> placed(n, false);
+    bool loop = false;
+    while (sequence.size() < n) {
+        size_t pick = n;
+        for (size_t i = 0; i < n && pick == n; ++i) {
+            if (!placed[i] && std::all_of(after[i].begin(), after[i].end(), [&](size_t p) { return placed[p]; })) {
+                pick = i;
+            }
+        }
+        if (pick == n) { // a loop: take the earliest one left and let its rules go
+            loop = true;
+            pick = (size_t)(std::find(placed.begin(), placed.end(), false) - placed.begin());
+        }
+        placed[pick] = true;
+        sequence.push_back(pick);
+    }
+
+    // Order 0 loads at once and the rest after the delay, so a mod can never be earlier than one it must follow.
+    std::vector<long long> order(n);
+    for (size_t i = 0; i < n; ++i) {
+        order[i] = mods[i].order;
+    }
+    std::vector<bool> done(n, false);
+    for (size_t i : sequence) {
+        for (size_t p : after[i]) {
+            if (done[p]) {
+                order[i] = std::max(order[i], order[p]);
+            }
+        }
+        done[i] = true;
+    }
+    std::stable_sort(sequence.begin(), sequence.end(), [&](size_t a, size_t b) { return order[a] < order[b]; });
+
+    std::vector<DllModInfo> result;
+    result.reserve(n);
+    for (size_t i : sequence) {
+        result.push_back(std::move(mods[i]));
+        result.back().order = order[i];
+    }
+    mods = std::move(result);
+    return !loop;
+}
+
+uintptr_t* find_pointer_slot(uintptr_t* begin, size_t count, uintptr_t target)
+{
+    for (size_t i = 0; i < count; ++i) {
+        if (begin[i] == target) {
+            return begin + i;
+        }
+    }
+    return nullptr;
 }
 
 const std::string* ini_get(const Ini& ini, const std::string& section, const std::string& key)

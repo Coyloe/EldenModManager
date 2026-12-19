@@ -384,6 +384,7 @@ bool toggle(const char* id, bool on, bool enabled)
     const bool clicked = ImGui::InvisibleButton(id, ImVec2(w, h));
     const bool hot = ImGui::IsItemHovered();
     const bool held = ImGui::IsItemActive();
+    const bool seen = ImGui::IsItemVisible();
     ImGui::EndDisabled();
     const ImGuiID key = ImGui::GetItemID();
     ImGuiStorage* st = ImGui::GetStateStorage();
@@ -402,6 +403,12 @@ bool toggle(const char* id, bool on, bool enabled)
     const float sh = fh * 0.56f; // slot height
     const ImVec2 s0(pos.x, pos.y + (h - sh) * 0.5f), s1(s0.x + w, s0.y + sh);
     ImVec2 pts[6];
+
+    // The light, ring and sparks reach past the switch: a table column (narrower than the switch) must not cut them.
+    // Sideways only; up and down they still stop where the list or panel stops.
+    const ImVec2 clip0 = dl->GetClipRectMin(), clip1 = dl->GetClipRectMax();
+    const float reach = seen ? fh * 2.0f : 0.0f;
+    dl->PushClipRect(ImVec2(clip0.x - reach, clip0.y), ImVec2(clip1.x + reach, clip1.y), false);
 
     // Light around the slot while it is lit.
     const float gl = (0.35f + 0.55f * hl) * t * a;
@@ -502,6 +509,7 @@ bool toggle(const char* id, bool on, bool enabled)
             }
         }
     }
+    dl->PopClipRect();
     return clicked && enabled;
 }
 

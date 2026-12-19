@@ -53,6 +53,13 @@ int main(int argc, char** argv)
     CHECK(is_disabled(ini, "b"));
     CHECK(!is_disabled(ini, "a"));
 
+    // co-op: [disabled_coop] replaces [disabled]; without it both modes share one list
+    CHECK(is_disabled(coop_ini(ini), "b"));
+    std::ofstream(tmp / L"coop.ini") << "[disabled]\nB\n[disabled_coop]\n*\nA\n";
+    const Ini coop = coop_ini(read_ini(tmp / L"coop.ini"));
+    CHECK(is_disabled(coop, "a") && !is_disabled(coop, "b"));
+    CHECK(!is_disabled(coop, "*")); // the placeholder is not a mod: the loader must not log it
+
     auto roots = select_file_roots(tmp, tmp / L"mods", ini);
     CHECK(roots.size() == 2);
     CHECK(roots[0].name == "a" && roots[0].path == tmp / L"mods" / L"a");
@@ -81,6 +88,60 @@ int main(int argc, char** argv)
     CHECK(dlls[2].name == "C" && dlls[2].order == 3); // unordered: after the highest
     CHECK(dlls[3].name == "D" && dlls[3].disabled);
     fs::remove_all(tmp);
+
+    // --- [load_after] / [load_before] ---
+    auto make = [](std::initializer_list<std::pair<const char*, long long>> l) {
+        std::vector<DllModInfo> v;
+        for (auto& [name, order] : l) {
+            v.push_back({ name, fs::path(name), order, false });
+        }
+        return v;
+    };
+    auto names = [](const std::vector<DllModInfo>& v) {
+        std::string s;
+        for (auto& m : v) {
+            s += m.name + " ";
+        }
+        return s;
+    };
+    std::ofstream(tmp.parent_path() / L"elden_selftest_dep.ini") << "[load_after]\nA = c.dll\n[load_before]\nD = B, Ghost\n";
+    ini = read_ini(tmp.parent_path() / L"elden_selftest_dep.ini");
+    fs::remove(tmp.parent_path() / L"elden_selftest_dep.ini");
+    auto dep = make({ { "A", 1 }, { "B", 2 }, { "C", 3 }, { "D", 4 } });
+    CHECK(order_by_dependencies(dep, ini));
+    CHECK(names(dep) == "C A D B ");                    // A after C, D before B; the rest keeps its place
+    CHECK(dep[0].order == 3 && dep[1].order == 3);      // A follows C, so it takes C's number
+    CHECK(dep[2].order == 4 && dep[3].order == 4);      // B must follow D
+    dep = make({ { "A", 0 }, { "B", 0 }, { "C", 5 } });
+    ini = Ini { { "load_after", { { "A", "C" } } } };
+    CHECK(order_by_dependencies(dep, ini));
+    CHECK(names(dep) == "B C A " && dep[2].order == 5); // A (immediate) must follow C (delayed): it is delayed too
+    dep = make({ { "A", 1 }, { "B", 2 } });
+    ini = Ini { { "load_after", { { "A", "B" }, { "B", "A" } } } };
+    CHECK(!order_by_dependencies(dep, ini));            // a loop is reported and nothing is lost
+    CHECK(dep.size() == 2);
+    dep = make({ { "A", 1 }, { "B", 2 } });
+    CHECK(order_by_dependencies(dep, Ini {}) && names(dep) == "A B ");
+    ini = Ini { { "load_after", { { "A", "Missing" }, { "Nope", "B" }, { "B", "B" } } } };
+    CHECK(order_by_dependencies(dep, ini) && names(dep) == "A B "); // unknown names and a mod after itself are ignored
+
+    fs::create_directories(tmp);
+    std::ofstream(tmp / L"One.dll") << "x";
+    std::ofstream(tmp / L"Two.dll") << "x";
+    ini = Ini { { "required", { { "one.dll", "" } } } };
+    auto listed = list_dll_mods(tmp, ini);
+    CHECK(listed.size() == 2);
+    for (auto& m : listed) {
+        CHECK(m.required == (m.name == "One"));
+    }
+    fs::remove_all(tmp);
+
+    // --- pointer slot search ---
+    uintptr_t table[] = { 0x10, 0x20, 0x30, 0x20, 0x40 };
+    CHECK(find_pointer_slot(table, 5, 0x20) == table + 1);
+    CHECK(find_pointer_slot(table + 2, 3, 0x20) == table + 3);
+    CHECK(find_pointer_slot(table, 5, 0x99) == nullptr);
+    CHECK(find_pointer_slot(table, 0, 0x10) == nullptr);
 
     // --- separate save file ---
     CHECK(is_save_name("ER0000.cnv"));

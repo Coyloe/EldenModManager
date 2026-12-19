@@ -18,6 +18,7 @@ namespace {
 mgr::CoopValues g_saved, g_edit; // as in the file / as on screen
 bool g_loaded = false;
 bool g_show_password = false;
+int g_sub = 0; // sub-tab: 0 mods, 1 friends, 2 settings
 
 bool dirty() { return g_edit != g_saved; }
 
@@ -128,7 +129,7 @@ void draw_coop(float height)
             next = ImGui::GetTime() + 1.0;
         }
     }
-    ImGui::BeginChild("coop", ImVec2(0, height));
+    const float top = ImGui::GetCursorPosY();
 
     const bool no_password = g_edit.count("cooppassword") && g_edit["cooppassword"].empty();
     if (ui::primary_button(launch_waiting() ? tx("Steam bekleniyor…", "Waiting for Steam…") : tx("Co-op ile başlat", "Start with co-op"), !g.running && !launch_waiting() && !coop_updating())) {
@@ -142,6 +143,23 @@ void draw_coop(float height)
         }
     }
     ImGui::SameLine();
+    const char* const subs[] = { tx("Modlar", "Mods"), tx("Arkadaşlar", "Friends"), tx("Ayarlar", "Settings") };
+    ui::segmented("coop_sub", &g_sub, subs, 3);
+    if (g_sub == 0) {
+        ImGui::SameLine();
+        if (ui::button(tx("Çökmeyi bul", "Find crash"), !g.running)) {
+            crash_hunt_start(true);
+        }
+        ImGui::Spacing();
+        draw_coop_mods(height - (ImGui::GetCursorPosY() - top));
+        return;
+    }
+    ImGui::Spacing();
+    if (g_sub == 1) {
+        draw_coop_friends(height - (ImGui::GetCursorPosY() - top));
+        return;
+    }
+    ImGui::BeginChild("coop", ImVec2(0, height - (ImGui::GetCursorPosY() - top)));
     if (ui::button(tx("Kaydet", "Save"), dirty())) {
         const std::string error = store();
         g.message = error.empty() ? tx("Co-op ayarları kaydedildi.", "Co-op settings saved.") : error;
@@ -191,6 +209,25 @@ void draw_coop(float height)
     ui::end_card();
 
     begin_setting("coop_scale", tx("Zorluk (her ek oyuncu için %)", "Difficulty (% per extra player)"), tx("Oyuncu başına düşman ve boss güçlenmesi. Ctrl+tık ile sayı yazabilirsin.", "How much enemies and bosses grow per player. Ctrl+click to type a number."));
+    struct Preset {
+        const char* name;
+        int values[6]; // enemy health, damage, posture, boss health, damage, posture
+    };
+    const Preset presets[] = { { tx("Kolay", "Easy"), { 15, 0, 15, 50, 0, 20 } }, { tx("Varsayılan", "Default"), { 35, 0, 15, 100, 0, 20 } },
+        { tx("Zor", "Hard"), { 70, 0, 15, 150, 0, 20 } } };
+    const char* const scaling[] = { "enemy_health_scaling", "enemy_damage_scaling", "enemy_posture_scaling", "boss_health_scaling", "boss_damage_scaling", "boss_posture_scaling" };
+    for (const Preset& p : presets) {
+        if (&p != presets) {
+            ImGui::SameLine();
+        }
+        if (ui::button(p.name)) {
+            for (int i = 0; i < 6; ++i) {
+                if (const auto it = g_edit.find(scaling[i]); it != g_edit.end()) {
+                    it->second = std::to_string(p.values[i]);
+                }
+            }
+        }
+    }
     slider_row("enemy_health_scaling", tx("Düşman canı", "Enemy health"), 300);
     slider_row("enemy_damage_scaling", tx("Düşman hasarı", "Enemy damage"), 300);
     slider_row("enemy_posture_scaling", tx("Düşman duruşu", "Enemy posture"), 300);
@@ -200,7 +237,7 @@ void draw_coop(float height)
     ui::end_card();
 
     begin_setting("coop_save", tx("Kayıt uzantısı ve modlar", "Save extension and mods"),
-        tx("Co-op ayrı bir kayıt dosyası kullanır (varsayılan co2). Loader kuruluysa açık modların co-op'ta da yüklenir; arkadaşlarında da aynı modlar olmalı.", "Co-op uses its own save file (co2 by default). If the loader is installed, your active mods load in co-op too; your friends need the same mods."));
+        tx("Co-op ayrı bir kayıt dosyası kullanır (varsayılan co2). Loader kuruluysa Modlar sekmesinde açık olanlar co-op'ta yüklenir; arkadaşlarında da aynı modlar olmalı.", "Co-op uses its own save file (co2 by default). If the loader is installed, the mods switched on in the Mods tab load in co-op; your friends need the same mods."));
     text_value("save_file_extension", "##ext", ImGuiInputTextFlags_CharsNoBlank);
     ui::end_card();
 

@@ -8,6 +8,15 @@ The full license text is at the end of this file.
 Third-party work included in Elden Mod Manager
 
 ======================================================================
+Rust standard library (statically linked, used by some settings screens)
+======================================================================
+
+Copyright (c) The Rust Project Contributors
+Licensed under the MIT License or the Apache License 2.0, at your option.
+https://github.com/rust-lang/rust/blob/master/LICENSE-MIT
+https://github.com/rust-lang/rust/blob/master/LICENSE-APACHE
+
+======================================================================
 Dear ImGui (user interface)
 ======================================================================
 

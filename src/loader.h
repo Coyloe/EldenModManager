@@ -15,6 +15,8 @@ namespace fs = std::filesystem;
 
 // --- util.cpp ---
 void log_open(const fs::path& file);
+// Appends the previous session's log to the history file (capped), before log_open empties it.
+void log_keep_history(const fs::path& log, const fs::path& history);
 void log_line(const char* fmt, ...);
 std::string u8(std::wstring_view w);
 std::wstring wide(std::string_view s);
@@ -28,6 +30,10 @@ const std::string* ini_get(const Ini& ini, const std::string& section, const std
 
 // Mod names in [disabled] are skipped, case-insensitive. Name = DLL stem or file mod folder/[files] key.
 bool is_disabled(const Ini& ini, const std::string& name);
+
+// The config as a co-op session sees it: [disabled_coop] takes the place of [disabled]. Without that section, co-op
+// uses [disabled] too. The manager starts co-op with EMM_COOP set.
+Ini coop_ini(Ini ini);
 
 struct FileRoot {
     std::string name;
@@ -51,10 +57,19 @@ struct DllModInfo {
     fs::path path;
     long long order;
     bool disabled;
+    bool required = false; // listed in [required]: if it fails to load the game must not start half-modded
 };
 // mods_dir\*.dll with techiew's rules: order from [loadorder] (name or name.dll), else mods\<name>\load.txt,
 // else after the highest order. Sorted by order, then name. Disabled mods are included and flagged.
 std::vector<DllModInfo> list_dll_mods(const fs::path& mods_dir, const Ini& ini);
+// Applies [load_after] / [load_before] ("Mod = Other, Another") to a list already sorted by list_dll_mods, with the disabled
+// mods removed. Names are DLL stems (".dll" allowed), case-insensitive; a name that is not in the list is ignored. The
+// numeric order is kept as far as the rules allow: a mod that must follow a delayed one is delayed too, and mods the rules
+// do not touch stay where they were. Returns false when some rules form a loop; those rules are then dropped.
+bool order_by_dependencies(std::vector<DllModInfo>& mods, const Ini& ini);
+
+// Finds the first pointer-aligned slot in [begin, begin + count) holding target, nullptr if none.
+uintptr_t* find_pointer_slot(uintptr_t* begin, size_t count, uintptr_t target);
 
 // Pattern like "e8 ?? ?? ?? ?? 48 83". Returns first match or nullptr.
 uint8_t* find_pattern(uint8_t* begin, size_t size, const char* pattern);
@@ -97,6 +112,10 @@ void install_file_hooks();
 void load_dll_mods(const fs::path& mods_dir, const Ini& ini);
 // DLLs in each active file mod's dll\ folder (me3 packages list them as natives), loaded at once like me3 does.
 void load_file_mod_dlls(const std::vector<FileRoot>& roots);
+
+// --- skip_logos.cpp ---
+// Makes the game go from the start-up logos straight to the title screen, with a black window until the first frame.
+void start_skip_logos();
 
 // --- item_give.cpp ---
 // The game's item-give function (match minus ITEM_GIVE_OFFSET) and the MapItemMan global (rip-relative at +3, 7 bytes);

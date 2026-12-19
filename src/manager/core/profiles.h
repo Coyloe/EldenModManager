@@ -37,8 +37,9 @@ struct ProfilePlan {
 ProfilePlan plan_profile(const Profile& profile, const std::vector<ModEntry>& mods); // DLL names end in ".dll"
 bool profile_matches(const Profile& profile, const std::vector<ModEntry>& mods);     // the current state is this profile
 // Switches mods on / off and orders them through set_enabled / move_mod. All or nothing: returns "" or why the
-// config was left as it was. Missing mods are skipped.
-std::string apply_profile(const fs::path& game_dir, const Profile& profile);
+// config was left as it was. Missing mods are skipped. coop: the co-op switches change, not the normal ones (the
+// order is one for both).
+std::string apply_profile(const fs::path& game_dir, const Profile& profile, bool coop = false);
 
 // One text file with the profiles plus favorites and folders.
 bool export_profiles(const Profiles& profiles, const Library& library, const fs::path& file);

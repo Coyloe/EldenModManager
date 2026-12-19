@@ -1,6 +1,7 @@
 // "Ayarlar" > "Profiller": save the switched-on mods under a name, bring them back, and move them between computers.
 #include "lang.h"
 #include "app_state.h"
+#include "manager/core/coop.h"
 #include "manager/core/profiles.h"
 #include "mod_dialogs.h" // save_library
 #include "settings.h"
@@ -23,6 +24,7 @@ struct Dialog {
     std::string error;
     bool open = false; // show it this frame
 } g_dialog;
+bool g_to_coop = false; // the apply popup changes the co-op list
 
 fs::path store_file()
 {
@@ -44,6 +46,7 @@ void ask(Confirm what, const std::string& profile)
 {
     rescan_mods(); // the popup counts what is on disk now
     g_dialog = {};
+    g_to_coop = false;
     g_dialog.what = what;
     g_dialog.profile = profile;
     strncpy_s(g_dialog.text, profile.c_str(), _TRUNCATE);
@@ -134,7 +137,14 @@ std::string name_list(const std::vector<std::string>& names)
 
 void draw_apply_text(const mgr::Profile& p)
 {
-    const mgr::ProfilePlan plan = mgr::plan_profile(p, g.mods);
+    if (mgr::coop_installed(*g.game_dir)) {
+        const char* const targets[] = { tx("Modlarım", "My mods"), "Co-op" };
+        int target = g_to_coop ? 1 : 0;
+        if (ui::segmented("profile_target", &target, targets, 2)) {
+            g_to_coop = target == 1;
+        }
+    }
+    const mgr::ProfilePlan plan = mgr::plan_profile(p, g_to_coop ? g.coop_mods : g.mods);
     ImGui::TextUnformatted((std::to_string(plan.turn_on.size()) + tx_n(plan.turn_on.size(), " mod açılacak, ", " mod will be turned on, ", " mods will be turned on, ") + std::to_string(plan.turn_off.size()) + tx_n(plan.turn_off.size(), " mod kapatılacak.", " mod will be turned off.", " mods will be turned off.")).c_str());
     if (plan.reorder) {
         ImGui::TextUnformatted(tx("Modların öncelik sırası da profildeki gibi olacak.", "Mod priority will also match the profile."));
@@ -161,7 +171,7 @@ std::string carry_out(size_t i)
         if (mgr::is_game_running()) {
             return tx("Oyun açıkken profil uygulanamaz.", "Profiles cannot be applied while the game is running.");
         }
-        const std::string error = mgr::apply_profile(*g.game_dir, next[i]);
+        const std::string error = mgr::apply_profile(*g.game_dir, next[i], g_to_coop);
         rescan_mods();
         g.message = error.empty() ? "\"" + next[i].name + tx("\" profili uygulandı.", "\" profile applied.") : error;
         return {};

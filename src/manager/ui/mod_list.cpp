@@ -14,6 +14,7 @@
 namespace {
 
 char g_query[128];
+bool g_coop = false; // drawing the co-op page: its own switches
 std::function<void()> g_after;  // a click in the list, applied after the table: it replaces what the rows still read
 
 void star(ImDrawList* dl, ImVec2 c, float r, bool on)
@@ -170,7 +171,7 @@ void mod_menu(const mgr::ModEntry& m)
     if (ImGui::MenuItem(tx("Sil…", "Delete…"), nullptr, false, !g.running)) {
         ask(Ask::DeleteMod, m);
     }
-    if (m.kind == mgr::ModKind::Files && g.conflict_count.count(m.name)) {
+    if (m.kind == mgr::ModKind::Files && (g_coop ? g.coop_conflict_count : g.conflict_count).count(m.name)) {
         // Its place among the file mods; 0 already wins every shared file.
         int idx = 0;
         for (const auto& o : g.mods) {
@@ -233,7 +234,8 @@ void mod_row(const mgr::ModEntry& m, const char* section, float indent)
     ImGui::SetCursorPosX(top.x);
     center(ImGui::GetFrameHeight() * 0.82f);
     if (ui::toggle("on", m.enabled, !g.running)) {
-        g_after = [m] { after_change(mgr::set_enabled(*g.game_dir, m, !m.enabled), tx("Aç/Kapat", "On/Off")); };
+        const auto set = g_coop ? mgr::set_coop_enabled : mgr::set_enabled;
+        g_after = [m, set] { after_change(set(*g.game_dir, m, !m.enabled), tx("Aç/Kapat", "On/Off")); };
     }
 
     ImGui::TableSetColumnIndex(1);
@@ -293,8 +295,9 @@ void mod_row(const mgr::ModEntry& m, const char* section, float indent)
 
     ImGui::TableSetColumnIndex(3);
     center(ImGui::GetFrameHeight());
-    auto clash = g.conflict_count.find(m.name);
-    if (m.kind == mgr::ModKind::Files && clash != g.conflict_count.end()) {
+    const auto& counts = g_coop ? g.coop_conflict_count : g.conflict_count;
+    auto clash = counts.find(m.name);
+    if (m.kind == mgr::ModKind::Files && clash != counts.end()) {
         ui::pill((std::to_string(clash->second) + tx_n((size_t)clash->second, " dosya", " file", " files")).c_str(), ui::Tone::Orange, true);
     } else {
         ImGui::AlignTextToFramePadding();
@@ -407,7 +410,7 @@ void draw_rows()
     const std::wstring query = fold(g_query);
     const bool searching = !query.empty();
     std::vector<const mgr::ModEntry*> shown, favorites, loose;
-    for (const auto& m : g.mods) {
+    for (const auto& m : g_coop ? g.coop_mods : g.mods) {
         if (searching && fold(m.name).find(query) == std::wstring::npos) {
             continue;
         }
@@ -496,8 +499,9 @@ float draw_search_box(char* query, size_t size, float width)
     return h + ImGui::GetStyle().ItemSpacing.y;
 }
 
-void draw_mod_list(float width, float height)
+void draw_mod_list(float width, float height, bool coop)
 {
+    g_coop = coop;
     const float u = ImGui::GetFontSize() / 17.0f;
     ImGui::BeginGroup();
     if (!g.mods.empty()) {
