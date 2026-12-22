@@ -1,3 +1,4 @@
+#include "manager/core/merged_mod.h"
 #include "lang.h"
 #include "manager/core/manager_core.h"
 
@@ -34,6 +35,9 @@ static bool is_header(const std::string& line, std::string* name = nullptr)
 
 std::string set_section_lines(std::string_view text, const std::string& section, const std::vector<std::string>& lines)
 {
+    if (text.starts_with("\xEF\xBB\xBF")) { // a header behind a BOM would not be found, and be written twice
+        text.remove_prefix(3);
+    }
     std::vector<std::string> in;
     std::stringstream ss { std::string(text) };
     for (std::string l; std::getline(ss, l);) {
@@ -47,20 +51,26 @@ std::string set_section_lines(std::string_view text, const std::string& section,
     bool found = false;
     for (size_t i = 0; i < in.size();) {
         std::string name;
-        if (found || !is_header(in[i], &name) || _stricmp(name.c_str(), section.c_str()) != 0) {
+        if (!is_header(in[i], &name) || _stricmp(name.c_str(), section.c_str()) != 0) {
             out.push_back(in[i++]);
             continue;
         }
+        const bool again = found; // the section a second time: read as one with the first, so its lines are in lines too
         found = true;
-        out.push_back(in[i++]);
+        if (!again) {
+            out.push_back(in[i]);
+        }
+        ++i;
         for (; i < in.size() && !is_header(in[i]); ++i) {
             std::string t = trim(in[i]);
             if (!t.empty() && (t[0] == ';' || t[0] == '#')) {
                 out.push_back(in[i]); // comments stay, key lines are replaced
             }
         }
-        out.insert(out.end(), lines.begin(), lines.end());
-        out.push_back("");
+        if (!again) {
+            out.insert(out.end(), lines.begin(), lines.end());
+            out.push_back("");
+        }
     }
     if (!found) {
         if (!out.empty() && !trim(out.back()).empty()) {
@@ -88,18 +98,25 @@ static std::string read_text(const fs::path& p)
     return std::string((std::istreambuf_iterator<char>(in)), {});
 }
 
-// Temp file + rename, so a crash never leaves a half-written config for the loader.
-static bool write_text(const fs::path& p, const std::string& text)
+bool write_text(const fs::path& p, const std::string& text)
 {
     fs::path tmp = p;
     tmp += L".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!(out << text)) {
-            return false;
-        }
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    out << text;
+    out.close(); // a full disk shows only here: until now the text sat in a buffer
+    if (out && MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        return true;
     }
-    return MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+    std::error_code ec;
+    fs::remove(tmp, ec);
+    return false;
+}
+
+// One line of a section, as read_ini gives it.
+static std::string ini_line(const std::string& name, const std::string& value)
+{
+    return value.empty() ? ini_key(name) : ini_key(name) + " = " + value;
 }
 
 static std::string path_for_config(const fs::path& game_dir, const fs::path& p)
@@ -114,18 +131,25 @@ static bool has_section(const Ini& ini, const char* section)
     return it != ini.end() && !it->second.empty();
 }
 
+// The mod's line in [disabled]: its name, or "X.dll" / "X/" when a mod of the other kind has the same name.
+static std::string off_line(const std::vector<ModEntry>& mods, const ModEntry& mod)
+{
+    const bool twin = std::any_of(mods.begin(), mods.end(), [&](const ModEntry& m) { return m.kind != mod.kind && _stricmp(m.name.c_str(), mod.name.c_str()) == 0; });
+    return !twin ? mod.name : mod.name + (mod.kind == ModKind::Dll ? ".dll" : "/");
+}
+
 // Writes [disabled] from the entries' enabled flags, plus [files] / [loadorder] from their order when asked.
 static bool save(const fs::path& game_dir, const std::vector<ModEntry>& mods, bool files_list, bool load_order)
 {
     std::vector<std::string> disabled, files, order;
     for (const auto& m : mods) {
         if (!m.enabled) {
-            disabled.push_back(m.name);
+            disabled.push_back(ini_key(off_line(mods, m)));
         }
         if (m.kind == ModKind::Files) {
-            files.push_back(m.name + " = " + path_for_config(game_dir, m.path));
+            files.push_back(ini_key(m.name) + " = " + path_for_config(game_dir, m.path));
         } else {
-            order.push_back(m.name + ".dll = " + std::to_string(m.order));
+            order.push_back(ini_key(m.name + ".dll") + " = " + std::to_string(m.order));
         }
     }
     std::string text = set_section_lines(read_text(config_file(game_dir)), "disabled", disabled);
@@ -169,7 +193,7 @@ bool set_coop_enabled(const fs::path& game_dir, const ModEntry& mod, bool enable
     std::vector<std::string> off { "*" };
     for (const auto& m : mods) {
         if (!m.enabled) {
-            off.push_back(m.name);
+            off.push_back(ini_key(off_line(mods, m)));
         }
     }
     std::string text = set_section_lines(read_text(config_file(game_dir)), "disabled_coop", off);
@@ -178,18 +202,26 @@ bool set_coop_enabled(const fs::path& game_dir, const ModEntry& mod, bool enable
     if (unlisted) {
         std::vector<std::string> files, main_off;
         for (const auto& [name, value] : ini.at("files")) {
-            files.push_back(name + " = " + value);
+            files.push_back(ini_key(name) + " = " + value);
         }
-        files.push_back(mod.name + " = " + path_for_config(game_dir, it->path));
+        files.push_back(ini_key(mod.name) + " = " + path_for_config(game_dir, it->path));
         if (const auto d = ini.find("disabled"); d != ini.end()) {
             for (const auto& [name, _] : d->second) {
-                main_off.push_back(name);
+                main_off.push_back(ini_key(name));
             }
         }
-        main_off.push_back(mod.name);
+        main_off.push_back(ini_key(off_line(mods, *it)));
         text = set_section_lines(set_section_lines(text, "files", files), "disabled", main_off);
     }
-    return write_text(config_file(game_dir), text);
+    if (!write_text(config_file(game_dir), text)) {
+        return false;
+    }
+    // A mod that may be inside the merged one changed: the merged one goes off or comes back with it.
+    std::error_code ec;
+    if (it->kind == ModKind::Files && !is_merged_mod(*it) && fs::is_regular_file(it->path / L"regulation.bin", ec)) {
+        return sync_coop_merged(game_dir, true);
+    }
+    return true;
 }
 
 bool set_config_key(const fs::path& game_dir, const std::string& section, const std::string& key, const std::optional<std::string>& value)
@@ -199,12 +231,12 @@ bool set_config_key(const fs::path& game_dir, const std::string& section, const 
     if (const auto it = ini.find(section); it != ini.end()) {
         for (const auto& [name, v] : it->second) {
             if (_stricmp(name.c_str(), key.c_str()) != 0 && _stricmp(name.c_str(), (key + ".dll").c_str()) != 0) {
-                lines.push_back(v.empty() ? name : name + " = " + v);
+                lines.push_back(ini_line(name, v));
             }
         }
     }
     if (value) {
-        lines.push_back(value->empty() ? key : key + " = " + *value);
+        lines.push_back(ini_line(key, *value));
     }
     return write_text(config_file(game_dir), set_section_lines(read_text(config_file(game_dir)), section, lines));
 }
@@ -289,15 +321,24 @@ bool delete_paths(const std::vector<fs::path>& paths, bool to_recycle_bin)
         return true;
     }
     std::wstring list; // double-null-terminated
+    // What is gone already needs no deleting: the shell reports an error for it, and its mod could never be removed.
     for (const auto& p : paths) {
-        list += p.native();
-        list += L'\0';
+        std::error_code ec;
+        if (fs::symlink_status(p, ec).type() != fs::file_type::not_found) {
+            list += p.native();
+            list += L'\0';
+        }
+    }
+    if (list.empty()) {
+        return true;
     }
     list += L'\0';
     SHFILEOPSTRUCTW op {};
     op.wFunc = FO_DELETE;
     op.pFrom = list.c_str();
-    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    // FOF_WANTNUKEWARNING: what does not fit the Recycle Bin is not deleted for good without asking.
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING;
+    op.hwnd = GetActiveWindow();
     return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
 }
 
@@ -312,7 +353,7 @@ static std::string without_keys(const std::string& text, const Ini& ini, const c
     for (const auto& [k, v] : it->second) {
         bool drop = std::any_of(keys.begin(), keys.end(), [&](const std::string& key) { return _stricmp(k.c_str(), key.c_str()) == 0; });
         if (!drop) {
-            lines.push_back(v.empty() ? k : k + " = " + v);
+            lines.push_back(ini_line(k, v));
         }
     }
     return set_section_lines(text, section, lines);
@@ -325,13 +366,15 @@ bool set_savefile(const fs::path& game_dir, const std::string& mod_name, const s
     if (auto it = ini.find("savefile"); it != ini.end()) {
         for (const auto& [k, v] : it->second) {
             if (_stricmp(k.c_str(), mod_name.c_str()) != 0) {
-                lines.push_back(k + " = " + v);
+                lines.push_back(ini_key(k) + " = " + v);
             }
         }
     }
-    lines.push_back(mod_name + " = " + savefile);
+    lines.push_back(ini_key(mod_name) + " = " + savefile);
     return write_text(config_file(game_dir), set_section_lines(read_text(config_file(game_dir)), "savefile", lines));
 }
+
+static constexpr const wchar_t* k_config_exts[] = { L".ini", L".toml", L".json", L".cfg" }; // config a mod keeps beside its .dll
 
 bool remove_mod(const fs::path& game_dir, const ModEntry& mod, bool to_recycle_bin)
 {
@@ -342,18 +385,31 @@ bool remove_mod(const fs::path& game_dir, const ModEntry& mod, bool to_recycle_b
         if (fs::is_directory(own_folder, ec)) {
             paths.push_back(own_folder);
         }
+        for (const wchar_t* ext : k_config_exts) {
+            if (const fs::path f = own_folder.native() + ext; fs::is_regular_file(f, ec)) {
+                paths.push_back(f);
+            }
+        }
     }
+    const Ini before = read_ini(config_file(game_dir));
+    const auto was = scan_mods(game_dir, before, SessionLog {});
+    const std::string line = off_line(was, mod);
     if (!delete_paths(paths, to_recycle_bin)) {
         return false;
     }
 
     const Ini ini = read_ini(config_file(game_dir));
     std::string text = read_text(config_file(game_dir));
-    text = without_keys(text, ini, "disabled", { mod.name });
-    text = without_keys(text, ini, "disabled_coop", { mod.name });
-    text = without_keys(text, ini, "loadorder", { mod.name, mod.name + ".dll" });
-    text = without_keys(text, ini, "files", { mod.name });
-    text = without_keys(text, ini, "savefile", { mod.name });
+    text = without_keys(text, ini, "disabled", { line });
+    text = without_keys(text, ini, "disabled_coop", { line });
+    if (mod.kind == ModKind::Dll) {
+        for (const char* section : { "loadorder", "required", "load_after", "load_before" }) {
+            text = without_keys(text, ini, section, { mod.name, mod.name + ".dll" });
+        }
+    } else {
+        text = without_keys(text, ini, "files", { mod.name });
+        text = without_keys(text, ini, "savefile", { mod.name });
+    }
     return write_text(config_file(game_dir), text);
 }
 
@@ -379,7 +435,7 @@ static std::string mod_name_error(const std::string& name)
     }
     // In the config '=' splits key and value; a line starting with these is a comment or a section.
     if (name.find('=') != std::string::npos || name[0] == ';' || name[0] == '#' || name[0] == '[') {
-        return tx("Adda = kullanılamaz; ad ; # veya [ ile başlayamaz.", "The name cannot contain =, or start with ; # or [.");
+        return tx("Adda \"=\" kullanılamaz; ad \";\", \"#\" veya \"[\" ile başlayamaz.", "The name cannot contain \"=\", or start with \";\", \"#\" or \"[\".");
     }
     return {};
 }
@@ -425,7 +481,7 @@ std::string rename_mod(const fs::path& game_dir, const ModEntry& mod, const std:
         if (fs::is_directory(mods_dir / old_w, ec)) {
             moves.push_back({ mods_dir / old_w, mods_dir / new_w });
         }
-        for (const wchar_t* ext : { L".ini", L".toml", L".json", L".cfg" }) { // config a mod keeps beside its .dll
+        for (const wchar_t* ext : k_config_exts) {
             if (fs::is_regular_file(mods_dir / (old_w + ext), ec)) {
                 if (!case_only && fs::exists(mods_dir / (new_w + ext), ec)) {
                     return tx("Bu adda bir ayar dosyası zaten var: ", "A settings file with this name already exists: ") + u8(new_w + ext);
@@ -442,6 +498,7 @@ std::string rename_mod(const fs::path& game_dir, const ModEntry& mod, const std:
     const std::string original = read_text(config_file(game_dir));
     std::string text = original;
     const bool twin = std::any_of(mods.begin(), mods.end(), [&](const ModEntry& m) { return &m != &*it && _stricmp(m.name.c_str(), old_name.c_str()) == 0; });
+    const std::string off_suffix = dll ? ".dll" : "/";
     // All spellings of a key in one pass: each pass rewrites the whole section from what was read.
     auto rekey = [&](const char* section, const std::vector<std::string>& suffixes, bool keep_old) {
         auto s = ini.find(section);
@@ -451,17 +508,17 @@ std::string rename_mod(const fs::path& game_dir, const ModEntry& mod, const std:
         std::vector<std::string> lines;
         bool changed = false;
         for (const auto& [k, v] : s->second) {
-            const auto line = [&](const std::string& key) { return v.empty() ? key : key + " = " + v; };
+            const auto line = [&](const std::string& key) { return ini_line(key, v); };
             const auto matches = [&](const std::string& name) {
                 return std::find_if(suffixes.begin(), suffixes.end(), [&](const std::string& x) { return _stricmp(k.c_str(), (name + x).c_str()) == 0; });
             };
             if (auto x = matches(old_name); x != suffixes.end()) {
                 const std::string to = new_name + *x;
-                if (keep_old) {
+                if (keep_old && x->empty()) { // "X" also speaks for the other mod named X
                     lines.push_back(line(k));
                 }
                 const bool path = _stricmp(section, "files") == 0 && new_path != it->path;
-                lines.push_back(path ? to + " = " + path_for_config(game_dir, new_path) : line(to));
+                lines.push_back(path ? ini_key(to) + " = " + path_for_config(game_dir, new_path) : line(to));
                 changed = true;
             } else if (matches(new_name) != suffixes.end()) {
                 changed = true;
@@ -473,10 +530,58 @@ std::string rename_mod(const fs::path& game_dir, const ModEntry& mod, const std:
             text = set_section_lines(text, section, lines);
         }
     };
-    rekey("disabled", { "" }, twin);
-    rekey("disabled_coop", { "" }, twin);
+    rekey("disabled", { "", off_suffix }, twin);
+    rekey("disabled_coop", { "", off_suffix }, twin);
+    // [load_after] / [load_before]: the old name is renamed on both sides of "Mod = Other, Another".
+    auto rules = [&](const char* section) {
+        auto s = ini.find(section);
+        if (s == ini.end()) {
+            return;
+        }
+        const auto is = [](const std::string& text, const std::string& name) {
+            return _stricmp(text.c_str(), name.c_str()) == 0 || _stricmp(text.c_str(), (name + ".dll").c_str()) == 0;
+        };
+        const auto renamed = [&](const std::string& text) {
+            return _stricmp(text.c_str(), old_name.c_str()) == 0 ? new_name : new_name + ".dll";
+        };
+        std::vector<std::string> lines;
+        bool changed = false;
+        for (const auto& [k, v] : s->second) {
+            std::string key = k, value;
+            if (is(k, old_name)) {
+                key = renamed(k);
+                changed = true;
+            } else if (is(k, new_name)) {
+                changed = true;
+                continue;
+            }
+            for (size_t from = 0; from <= v.size();) {
+                size_t to = v.find(',', from);
+                to = to == std::string::npos ? v.size() : to;
+                std::string item = v.substr(from, to - from);
+                from = to + 1;
+                const size_t b = item.find_first_not_of(" \t");
+                if (b == std::string::npos) {
+                    continue;
+                }
+                item = item.substr(b, item.find_last_not_of(" \t") - b + 1);
+                if (is(item, old_name)) {
+                    item = renamed(item);
+                    changed = true;
+                }
+                value += (value.empty() ? "" : ", ") + item;
+            }
+            lines.push_back(ini_line(key, value));
+        }
+        if (changed) {
+            text = set_section_lines(text, section, lines);
+        }
+    };
     if (dll) {
         rekey("loadorder", { "", ".dll" }, false);
+        rekey("required", { "", ".dll" }, false);
+        rules("load_after");
+        rules("load_before");
     } else {
         rekey("files", { "" }, false);
         rekey("savefile", { "" }, false);
@@ -485,7 +590,7 @@ std::string rename_mod(const fs::path& game_dir, const ModEntry& mod, const std:
             std::vector<std::string> lines;
             if (auto s = ini.find("savefile"); s != ini.end()) {
                 for (const auto& [k, v] : s->second) {
-                    lines.push_back(k + " = " + v);
+                    lines.push_back(ini_key(k) + " = " + v);
                 }
             }
             lines.push_back(new_name + " = ER0000.cnv");
@@ -504,7 +609,7 @@ std::string rename_mod(const fs::path& game_dir, const ModEntry& mod, const std:
                 for (const auto& m : mods) {
                     if (m.kind == ModKind::Files) {
                         const bool self = &m == &*it;
-                        lines.push_back((self ? new_name : m.name) + " = " + path_for_config(game_dir, self ? new_path : m.path));
+                        lines.push_back(ini_key(self ? new_name : m.name) + " = " + path_for_config(game_dir, self ? new_path : m.path));
                     }
                 }
                 text = set_section_lines(text, "files", lines);

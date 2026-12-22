@@ -1,6 +1,7 @@
 // Mod scanning (mods\, config, last session log) and the per-mod file list of the detail panel.
 #include "lang.h"
 #include "app_state.h"
+#include "manager/core/merged_mod.h"
 #include "theme.h"
 #include "unroll.h"
 
@@ -48,16 +49,17 @@ const std::vector<std::string>& mod_files(const mgr::ModEntry& m)
     return g_file_lists[key] = std::move(out);
 }
 
-// Animated collapsible body. section_begin(header_id, open) after a TreeNodeEx (use ImGuiTreeNodeFlags_NoTreePushOnOpen) and
+// Animated collapsible body. section_begin(header_id, open) after a ui::section_header and
 // section_end() after the content when it returned true. The reveal is time-based (the unroll.h clock): the progress p
-// moves linearly with the clock, so the first and last rows land together. Not reentrant: sections are never nested.
-struct {
+// moves linearly with the clock, so the first and last rows land together. Sections nest: g_secs is their stack.
+struct Section {
     ImVec2 start;
     int vtx = 0;
     ImGuiID id = 0;
     float e = 1.0f, h = 0.0f;
     bool animating = false;
-} g_sec;
+};
+std::vector<Section> g_secs;
 
 } // namespace
 
@@ -76,6 +78,7 @@ bool section_begin(ImGuiID id, bool open)
     if (p <= 0.0f && !open) {
         return false;
     }
+    Section g_sec;
     g_sec.id = id;
     g_sec.animating = p < 1.0f;
     g_sec.e = ui::unroll_ease(p, open);
@@ -88,12 +91,15 @@ bool section_begin(ImGuiID id, bool open)
         const ImVec2 w = ImGui::GetWindowPos();
         ImGui::PushClipRect(ImVec2(w.x, g_sec.start.y), ImVec2(w.x + ImGui::GetWindowWidth(), g_sec.start.y + reveal), true);
     }
+    g_secs.push_back(g_sec);
     ImGui::Indent();
     return true;
 }
 
 void section_end()
 {
+    const Section g_sec = g_secs.back();
+    g_secs.pop_back();
     ImGui::Unindent();
     const float full = ImGui::GetCursorScreenPos().y - g_sec.start.y;
     ImGui::GetStateStorage()->SetFloat(g_sec.id + 0x52, full);
@@ -112,14 +118,9 @@ void section_end()
 // "Dosyalar (29)": opens downwards to the full list.
 void draw_mod_files(const mgr::ModEntry& m)
 {
-    ImGui::PushFont(ui::small_font());
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::text2));
     const size_t n = m.kind == mgr::ModKind::Files ? m.file_count : mod_files(m).size();
-    const bool open = ImGui::TreeNodeEx("files", ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen, tx("Dosyalar (%zu)", "Files (%zu)"), n);
-    const ImGuiID id = ImGui::GetItemID();
-    ImGui::PopStyleColor();
-    ImGui::PopFont();
-    if (!section_begin(id, open)) {
+    const bool open = ui::section_header("files", (tx("Dosyalar (", "Files (") + std::to_string(n) + ")").c_str());
+    if (!section_begin(ImGui::GetItemID(), open)) {
         return;
     }
     ImGuiListClipper clip; // big texture packs list thousands of files
@@ -138,6 +139,13 @@ fs::path config_path()
     return *g.game_dir / L"mod_loader_config.ini";
 }
 
+std::string shown_name(const mgr::ModEntry& m)
+{
+    // The app's own merged mod reads better by what it is than by its folder name.
+    const bool ours = _stricmp(m.name.c_str(), mgr::k_merged_name) == 0 && merge_state() != mgr::MergedState::None;
+    return ours ? std::string(tx("Birleştirilmiş modlar", "Combined mods")) : m.name;
+}
+
 void rescan_mods()
 {
     if (!g.game_dir) {
@@ -149,6 +157,9 @@ void rescan_mods()
     g.ini = read_ini(config_path());
     g.log = mgr::read_session_log(*g.game_dir);
     g.mods = mgr::scan_mods(*g.game_dir, g.ini, g.log);
+    for (const auto& m : g.mods) {
+        ui::need_glyphs(m.name);
+    }
     g.conflicts = mgr::find_conflicts(g.mods);
     g.conflict_count.clear();
     for (const auto& [rel, holders] : g.conflicts) {

@@ -51,6 +51,11 @@ std::string size_text(uintmax_t bytes)
 
 } // namespace
 
+bool mod_restore_running()
+{
+    return g_busy && !g_done && g_was_restore; // g_done: finished, only not yet shown
+}
+
 extern "C" {
 
 void emm_mod_backup_poll(void)

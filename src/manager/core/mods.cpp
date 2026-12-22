@@ -160,6 +160,9 @@ std::vector<ModEntry> scan_mods(const fs::path& game_dir, const Ini& ini, const 
         for (const auto& [name, value] : ini.at("files")) {
             fs::path p = wide(value);
             p = p.is_absolute() ? p : game_dir / p;
+            if (!is_mod_folder(game_dir, p)) {
+                continue;
+            }
             candidates.push_back({ name, p, true });
             listed_paths.insert(normalize_rel(p.native()));
         }
@@ -167,7 +170,7 @@ std::vector<ModEntry> scan_mods(const fs::path& game_dir, const Ini& ini, const 
     std::vector<fs::path> folders;
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(mods_dir, ec)) {
-        if (e.is_directory() && !dll_stems.count(normalize_rel(e.path().filename().native()))) {
+        if (e.is_directory() && !is_install_leftover(e.path()) && !dll_stems.count(normalize_rel(e.path().filename().native()))) {
             folders.push_back(e.path());
         }
     }
@@ -180,7 +183,7 @@ std::vector<ModEntry> scan_mods(const fs::path& game_dir, const Ini& ini, const 
 
     for (size_t i = 0; i < candidates.size(); ++i) {
         const auto& c = candidates[i];
-        ModEntry e { c.name, ModKind::Files, c.path, c.listed && !is_disabled(ini, c.name), (long long)i,
+        ModEntry e { c.name, ModKind::Files, c.path, c.listed && !is_folder_disabled(ini, c.name), (long long)i,
             count_files(c.path), LastSession::NotSeen, {} };
         if (e.enabled && log.failed.count(c.name)) { // a DLL from its dll\ folder did not load
             e.last = LastSession::Failed;

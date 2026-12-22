@@ -3,7 +3,9 @@
 // actions.cpp (install, loader, launch, log, overlay, modals) and external_view.cpp (other mods).
 #include "app.h"
 #include "manager/core/manager_core.h"
+#include "manager/core/merged_mod.h"
 #include "manager/core/save_core.h"
+#include "theme.h"
 
 enum Tab { TabMods, TabOther, TabSaves, TabItems, TabCoop, TabLog, TabSettings };
 
@@ -69,6 +71,7 @@ struct AppState {
     int after_launch = 0;     // manager.ini: once the game starts, 0 stay open, 1 minimize, 2 close
     bool confirm_delete = true; // manager.ini: ask before deleting a mod
     std::string update_repo;    // manager.ini: "owner/repo" of the manager's own releases ("" = no update check)
+    float toast_lift = 0;       // set by the open page each frame: height of its bottom buttons, which a toast must not cover
     bool guide_done = false;    // manager.ini: the first-run guide was finished or dismissed for good
     int backup_keep = 5;      // manager.ini: automatic save backups kept (3 to 20)
 };
@@ -77,13 +80,20 @@ extern AppState g;
 
 // app.cpp
 void choose_game_dir();
-// A detail panel with nothing picked: the app mark, a title, one sentence and what the panel offers, centred.
 void set_language(bool english); // saves the choice and rebuilds every text kept from the old language
 void coop_update_forget_status();
 void self_update_forget_status();
 void updates_forget_status();
 std::string upper_tr(const std::string& s); // for Turkish headings in the display serif
-void draw_empty_state(float height, const char* title, const std::string& sentence, const std::vector<std::string>& rows);
+struct EmptyRow { // one line under the sentence, its gem in the colour of what it says
+    std::string text;
+    ui::Tone tone = ui::Tone::Info;
+    EmptyRow(const char* t, ui::Tone c = ui::Tone::Info) : text(t), tone(c) {}
+    EmptyRow(std::string t, ui::Tone c = ui::Tone::Info) : text(std::move(t)), tone(c) {}
+};
+// A panel with nothing in it: the app mark, a title, one sentence and what the panel offers, every line centred in the
+// space from the cursor down. mark: false leaves the emblem out (lists); below: height to keep free for buttons under it.
+void draw_empty_state(const char* title, const std::string& sentence, const std::vector<EmptyRow>& rows = {}, bool mark = true, float below = 0);
 void save_settings(); // manager.ini
 
 // mod_view.cpp
@@ -99,17 +109,26 @@ void draw_settings_restore(); // restore points
 void draw_settings_loader();  // the loader's own options
 void draw_history(float height); // past sessions, on the log tab
 // List, draggable divider, detail panel; both pages share the remembered width.
+float list_width(const char* id);                  // mod_view.cpp: the width of a scrolling list table
+void note_scroll(struct ImGuiStorage* storage, unsigned key); // called inside that table (key: an ImGuiID)
+void begin_detail_body(const char* id, float actions_h); // the scrolling part of a detail panel, above its buttons; end with EndChild
 void draw_split(float height, void (*list)(float width, float height), void (*detail)(float height));
 bool is_selected(const mgr::ModEntry& m);
 const char* kind_label(const mgr::ModEntry& m);
 void last_pill(const mgr::ModEntry& m, bool centered = false); // how it did in the last session
+std::string shown_name(const mgr::ModEntry& m); // the folder name, or a plain one for the merged mod
 void draw_mod_files(const mgr::ModEntry& m); // mod_scan.cpp: "Dosyalar (n)", opens to the full list
 void draw_preview(const mgr::ModEntry& m); // preview_view.cpp: the mod's 3D model view, when it has models
 
 // mod_list.cpp
 void draw_mod_list(float width, float height, bool coop = false); // search box, favorites, folders, mods; coop: the co-op switches
 std::wstring fold(const std::string& s);         // lower case for searching, Turkish-aware
-float draw_search_box(char* query, size_t size, float width); // "Mod ara…"; returns the height it took
+struct SearchBox {
+    float height;  // taken, with the gap under it
+    bool changed;
+    bool active;   // being typed in
+};
+SearchBox draw_search_box(char* query, size_t size, float width, const char* hint = nullptr); // hint: "Mod ara…" when null
 void ask_delete_mod(const mgr::ModEntry& m);    // mod_dialogs.cpp: opens the delete confirmation
 void apply_mod_dialog();                        // mod_dialogs.cpp: carries out a confirmed popup; before the panels are drawn
 void draw_config_buttons(const mgr::ModEntry& m); // config_view.cpp: one button per settings file of the mod
@@ -122,7 +141,16 @@ void draw_model_view(const mgr::ModEntry& m, float width, float height); // the 
 void shutdown_model_view();                                              // closing: wait for loads, free all GPU objects
 void release_model_view();                                               // GPU objects; before the device goes away
 
+// merge_view.cpp: the "Merge regulation.bin" window and the state of the merged mod (checked once a second)
+void open_merge_window();
+void draw_merge_window();
+std::string merge_before_launch(); // rebuilds or switches off an out of date merged mod; what to tell, if anything
+mgr::MergedState merge_state();
+size_t merge_source_count();
+const mgr::MergedInfo* merged_info(); // what the merged mod was made from; null when unknown
+
 // actions.cpp
+bool mods_busy(); // an install or a mod backup restore is writing mods\: nothing else may change them or start the game
 std::vector<fs::path> pick_paths(bool folders, const wchar_t* title, bool images = false); // images: one picture
 void install_paths(const std::vector<fs::path>& paths);
 void draw_install_progress(); // installs run in the background; also collects their results
@@ -132,6 +160,8 @@ void draw_easter_egg();
 const char* launch_label(); // "Oyunu Başlat" or "Steam bekleniyor…"
 void draw_launch_button();
 void draw_loader_action();
+bool loader_action_shown();
+bool loader_active_with_eac(); // EAC is on but our loader is still in the game folder
 void draw_log(float height);
 void build_log_lines(); // g.log_text -> g.log_lines; after rescan_mods
 void reveal_path(const fs::path& p); // Explorer with the file or folder selected
@@ -149,12 +179,17 @@ void self_update_poll();                         // self_update_view.cpp: each f
 void updates_poll();                           // each frame: loads the links once, takes in finished checks
 bool mod_has_update(const mgr::ModEntry& m);
 void draw_update_section(const mgr::ModEntry& m); // detail panel
+void updates_rename_mod(const mgr::ModEntry& m, const std::string& new_name); // the link goes with the mod
+void updates_remove_mod(const mgr::ModEntry& m);
+void launch_poll();      // each frame, and while minimized: waiting for Steam, a game that quits at once
 void launch_clicked();   // what the "Oyunu Başlat" button does (backup, Steam, start)
 bool launch_waiting();   // waiting for Steam to come up
 void launch_coop_clicked(); // the same, started with Seamless Co-op's launcher
 
 // coop_view.cpp
 void draw_coop(float height);
+bool coop_wide_page(); // the open part scrolls as a whole: its scrollbar goes into the page margin
+float page_scroll_width(bool scrolls); // the width of such a part, beside or without its scrollbar
 void coop_reload(); // F5: read ersc_settings.ini again, dropping unsaved changes
 std::string coop_store(); // writes unsaved changes; "" or why not
 
@@ -165,10 +200,14 @@ bool coop_updating();         // an install is running
 bool coop_has_update();
 void coop_update_shutdown();   // closing: stop a running download
 
+// mod_backup_view.cpp
+bool mod_restore_running();
+
 // crash_hunt.cpp: "Çökmeyi bul", finds the crashing mod by switching half of the suspects off
 void crash_hunt_start(bool coop = false);
 void crash_hunt_resume(); // at startup: a hunt left open by closing the manager
 bool crash_hunt_active();
+void crash_hunt_poll(); // each frame, and while minimized: did the round's game open and close?
 void draw_crash_hunt();
 void open_mods_folder();
 

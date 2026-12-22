@@ -150,10 +150,23 @@ bool turn_off(const Names& n, const fs::path& stub, Transaction& t)
     return true;
 }
 
+// Our loader -> .disabled. A .disabled one already there is an older copy of ours, or another mod's: then ours goes,
+// and "Install" brings it back.
+bool loader_off(const Names& n, Transaction& t)
+{
+    if (!is_our_loader(n.loader)) {
+        return true;
+    }
+    if (present(n.loader_off) && !is_our_loader(n.loader_off)) {
+        return t.set_aside(n.loader);
+    }
+    return (!present(n.loader_off) || t.set_aside(n.loader_off)) && t.move(n.loader, n.loader_off);
+}
+
 // EAC off -> on: no mods under EAC, so our loader goes off too; the stub is deleted only after the launcher is back.
 bool turn_on(const Names& n, Transaction& t)
 {
-    if (is_our_loader(n.loader) && !present(n.loader_off) && !t.move(n.loader, n.loader_off)) {
+    if (!loader_off(n, t)) {
         return false;
     }
     if (is_toggler_winhttp(n.winhttp) && !present(n.winhttp_off) && !t.move(n.winhttp, n.winhttp_off)) {
@@ -184,6 +197,22 @@ EacStatus eac_state(const fs::path& game_dir)
         return { EacState::Broken, tx("EAC kapalı ama asıl başlatıcının yedeği (start_protected_game.exe.original) yok. Steam'den oyun dosyalarını doğrula.", "EAC is off but the backup of the real launcher (start_protected_game.exe.original) is missing. Verify the game files in Steam.") };
     }
     return { EacState::Off, "" };
+}
+
+bool loader_active_under_eac(const fs::path& game_dir)
+{
+    return is_our_loader(game_dir / L"dinput8.dll") && eac_state(game_dir).state == EacState::On;
+}
+
+std::string turn_loader_off(const fs::path& game_dir)
+{
+    Transaction t;
+    if (loader_off(Names(game_dir), t)) {
+        t.commit();
+        return "";
+    }
+    t.rollback();
+    return t.error();
 }
 
 std::string set_eac(const fs::path& game_dir, bool on, const fs::path& stub)

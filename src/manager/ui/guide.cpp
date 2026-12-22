@@ -6,6 +6,8 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+
 namespace {
 
 bool g_decided = false, g_open = false;
@@ -64,7 +66,7 @@ void draw_guide()
     const float u = ImGui::GetFontSize() / 17.0f;
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(620 * u, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(30 * u, 26 * u));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui::dialog_padding());
     if (ImGui::BeginPopupModal("guide", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         const Step steps[] = {
             { tx("Oyun klasörünü seç", "Choose the game folder"), tx("Elden Ring'in eldenring.exe dosyasının bulunduğu Game klasörü.", "The Game folder that contains Elden Ring's eldenring.exe."), tx("Klasör seç", "Choose folder"), game, true },
@@ -76,7 +78,6 @@ void draw_guide()
         ImGui::PushFont(ui::title_font());
         ImGui::TextUnformatted(tx("Elden Mod Manager'a hoş geldin", "Welcome to Elden Mod Manager"));
         ImGui::PopFont();
-        ImGui::Dummy(ImVec2(0, 2 * u));
         ui::text2(tx("Başlamak için üç adım var.", "Three steps to get started."));
         ImGui::Dummy(ImVec2(0, 14 * u));
         int active = -1;
@@ -91,6 +92,7 @@ void draw_guide()
             const Step& s = steps[i];
             const ImVec2 p = ImGui::GetCursorScreenPos();
             const float cx = ImGui::GetCursorPosX();
+            const float right = p.x + ImGui::GetContentRegionAvail().x;
             marker(dl, ImVec2(p.x + 14 * u, p.y + 16 * u), 12 * u, s.done, i == active);
             ImGui::SetCursorPosX(cx + 40 * u);
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(s.done ? ui::col::text2 : ui::col::text));
@@ -102,8 +104,9 @@ void draw_guide()
             ui::text2(s.text);
             ImGui::PopTextWrapPos();
             ImGui::PopFont();
+            const float below = ImGui::GetCursorScreenPos().y; // a three-line description pushes the next step down
             if (!s.done) {
-                ImGui::SetCursorScreenPos(ImVec2(p.x + 620 * u - 60 * u - btn_w, p.y));
+                ImGui::SetCursorScreenPos(ImVec2(right - btn_w, p.y));
                 ui::set_next_button_width(btn_w);
                 const bool clicked = i == active ? ui::primary_button(s.button, s.can) : ui::button(s.button, s.can);
                 if (clicked) {
@@ -116,14 +119,14 @@ void draw_guide()
                     }
                 }
             }
-            ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + row_h));
+            ImGui::SetCursorScreenPos(ImVec2(p.x, std::max(p.y + row_h, below)));
         }
         ImGui::Dummy(ImVec2(0, 6 * u));
         if (active < 0) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::green));
-            ImGui::TextUnformatted(tx("Hazırsın. Modu açıp kapatmak için listedeki anahtarı kullan, sonra Oyunu Başlat'a bas.", "You are ready. Use the switch in the list to turn a mod on or off, then press Start Game."));
+            ImGui::TextWrapped("%s", tx("Hazırsın. Modu açıp kapatmak için listedeki anahtarı kullan, sonra Oyunu Başlat'a bas.", "You are ready. Use the switch in the list to turn a mod on or off, then press Start Game."));
             ImGui::PopStyleColor();
-            ImGui::Dummy(ImVec2(0, 8 * u));
+            ImGui::Dummy(ImVec2(0, 4));
             if (ui::primary_button(tx("Başla", "Begin"))) {
                 g.guide_done = true;
                 save_settings();
@@ -131,7 +134,7 @@ void draw_guide()
                 ImGui::CloseCurrentPopup();
             }
         } else {
-            if (ui::button(tx("Sonra göster", "Show later"))) {
+            if (ui::cancel_button(tx("Sonra göster", "Show later"))) {
                 g_open = false;
                 ImGui::CloseCurrentPopup();
             }

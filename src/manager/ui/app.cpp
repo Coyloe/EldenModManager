@@ -17,6 +17,7 @@
 #include <atomic>
 #include <fstream>
 #include <mutex>
+#include <sstream>
 #include <optional>
 #include <thread>
 #include <imgui.h>
@@ -110,8 +111,6 @@ void apply_probe(const Probe& p)
     if (p.has_version) {
         g.game_version = p.game_version;
         g.game_exe_version = p.exe_version;
-    } else if (g.game_version.empty()) {
-        g.game_version = tx("bilinmiyor", "unknown");
     }
     g.loader = p.loader;
     g.eac = p.eac;
@@ -155,6 +154,13 @@ void refresh(bool now = false)
     }
 }
 
+// Nothing is wrong: the loader waits under another name while EAC is on, or was put away by the Anti-cheat Toggler.
+bool loader_put_away()
+{
+    std::error_code ec;
+    return fs::exists(*g.game_dir / L"_dinput8.dll", ec) || (g.eac.state == mgr::EacState::On && fs::exists(*g.game_dir / L"dinput8.dll.disabled", ec));
+}
+
 // Why the loader is off: the Anti-cheat Toggler renamed it, or EAC is on.
 std::string missing_detail(const std::string& bundled)
 {
@@ -162,7 +168,7 @@ std::string missing_detail(const std::string& bundled)
     if (fs::exists(*g.game_dir / L"_dinput8.dll", ec)) {
         return tx("Anti-cheat Toggler kapatmış (_dinput8.dll)", "Turned off by Anti-cheat Toggler (_dinput8.dll)");
     }
-    if (fs::exists(*g.game_dir / L"dinput8.dll.disabled", ec)) {
+    if (g.eac.state == mgr::EacState::On && fs::exists(*g.game_dir / L"dinput8.dll.disabled", ec)) {
         return tx("EAC açık olduğu için kapalı", "Off because EAC is on");
     }
     return tx("Modlar yüklenmez  ·  paket: ", "Mods will not load  ·  bundled: ") + bundled;
@@ -202,7 +208,7 @@ void draw_status_cards()
         dl->AddLine(ImVec2(p0.x + slot * i, p0.y + 10 * u), ImVec2(p0.x + slot * i, p0.y + h - 10 * u), ui::with_alpha(ui::col::frame, 0.35f));
     }
     auto at = [&](int i) {
-        ImGui::SetCursorScreenPos(ImVec2(p0.x + slot * i + pad, p0.y + 9 * u));
+        ImGui::SetCursorScreenPos(ImVec2(p0.x + slot * i + pad, p0.y + 13 * u));
         ImGui::PushID(i);
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * ui::reveal(i));
         ImGui::BeginGroup();
@@ -220,10 +226,10 @@ void draw_status_cards()
     const ui::Tone game_tone = g.running ? ui::Tone::Green : ui::Tone::Grey;
     at(0);
     slot_text(tx("Oyun", "Game"), game_tone, g.running ? tx("Çalışıyor", "Running") : tx("Kapalı", "Closed"),
-        tx("Sürüm ", "Version ") + g.game_version + (g.running ? tx("  ·  değişiklikler kilitli", "  ·  changes locked") : ""), tw);
+        (g.game_version.empty() ? std::string(tx("Sürüm bilinmiyor", "Version unknown")) : tx("Sürüm ", "Version ") + g.game_version) + (g.running ? tx("  ·  değişiklikler kilitli", "  ·  changes locked") : ""), tw);
     done();
     if (!g.game_exe_version.empty() && hovered(0)) {
-        ImGui::SetTooltip(tx("Oyunun gösterdiği sürüm %s  ·  eldenring.exe %s", "Version shown by the game %s  ·  eldenring.exe %s"), g.game_version.c_str(), g.game_exe_version.c_str());
+        ui::tooltip((tx("Oyunun gösterdiği sürüm ", "Version shown by the game ") + g.game_version + "  ·  eldenring.exe " + g.game_exe_version).c_str());
     }
 
     const ui::Tone loader_tone = g.loader == mgr::LoaderState::Installed ? ui::Tone::Green
@@ -236,12 +242,17 @@ void draw_status_cards()
     switch (g.loader) {
     case mgr::LoaderState::Installed: slot_text("Loader", ui::Tone::Green, tx("Kurulu", "Installed"), installed, tw); break;
     case mgr::LoaderState::Outdated: slot_text("Loader", ui::Tone::Orange, tx("Eski", "Outdated"), installed + tx("  ·  yeni: ", "  ·  new: ") + bundled, tw); break;
-    case mgr::LoaderState::Missing: slot_text("Loader", ui::Tone::Red, tx("Kurulu değil", "Not installed"), missing_detail(bundled), tw); break;
+    case mgr::LoaderState::Missing: {
+        const bool off = loader_put_away();
+        slot_text("Loader", off ? ui::Tone::Grey : ui::Tone::Red, off ? tx("Kapalı", "Off") : tx("Kurulu değil", "Not installed"), missing_detail(bundled), tw);
+        break;
+    }
     case mgr::LoaderState::Foreign: slot_text("Loader", ui::Tone::Red, tx("Başka bir dinput8.dll", "Another dinput8.dll"), tx("Başka bir modun dosyası", "File from another mod"), tw); break;
     }
     done();
-    if (g.loader != mgr::LoaderState::Installed && g.bundled_version && g.eac.state != mgr::EacState::On) { // the action sits at the slot's right
-        ImGui::SetCursorScreenPos(ImVec2(p0.x + slot * 2 - pad - 84 * u, p0.y + 9 * u));
+    if (loader_action_shown()) {
+        // The action sits at the slot's right, centred on the label's line: the value line below stays clear.
+        ImGui::SetCursorScreenPos(ImVec2(p0.x + slot * 2 - pad, p0.y + 13 * u + ui::small_font()->FontSize * 0.44f));
         ImGui::PushID(1);
         draw_loader_action();
         ImGui::PopID();
@@ -252,16 +263,21 @@ void draw_status_cards()
                                                                : ui::Tone::Grey;
     at(2);
     switch (g.eac.state) {
-    case mgr::EacState::On: slot_text("Anti-cheat", ui::Tone::Green, tx("EAC açık", "EAC on"), tx("Çevrimiçi oynanır, modlar yüklenmez", "Online play works, mods do not load"), tw); break;
-    case mgr::EacState::Off: slot_text("Anti-cheat", ui::Tone::Grey, tx("EAC kapalı", "EAC off"), tx("Çevrimdışı oynanır, modlar aktif edilebilir", "Offline play, mods can be turned on"), tw); break;
+    case mgr::EacState::On:
+        if (loader_active_with_eac()) {
+            slot_text("Anti-cheat", ui::Tone::Red, tx("EAC açık", "EAC on"), tx("Ama loader hâlâ açık: kapat", "But the loader is still on"), tw);
+            break;
+        }
+        slot_text("Anti-cheat", ui::Tone::Green, tx("EAC açık", "EAC on"), tx("Çevrimiçi oynanır, modlar yüklenmez", "Online play works, mods do not load"), tw); break;
+    case mgr::EacState::Off: slot_text("Anti-cheat", ui::Tone::Grey, tx("EAC kapalı", "EAC off"), tx("Çevrimdışı oynanır, modlar açılabilir", "Offline play, mods can be turned on"), tw); break;
     case mgr::EacState::Broken: slot_text("Anti-cheat", ui::Tone::Red, tx("Bozuk", "Broken"), tx("Ayrıntı için üzerine gel", "Hover for details"), tw); break;
     }
     done();
     (void)eac_tone;
     if (g.eac.state == mgr::EacState::Broken && hovered(2)) {
-        ImGui::SetTooltip("%s", g.eac.detail.c_str());
+        ui::tooltip(g.eac.detail.c_str());
     }
-    ImGui::SetCursorScreenPos(ImVec2(p0.x + slot * 3 - pad - ImGui::GetFrameHeight() * 0.82f * 1.65f, p0.y + 9 * u)); // switch at the slot's right
+    ImGui::SetCursorScreenPos(ImVec2(p0.x + slot * 3 - pad - ImGui::GetFrameHeight() * 1.55f, p0.y + 13 * u)); // switch at the slot's right
     draw_eac_toggle();
 
     at(3);
@@ -276,7 +292,7 @@ void draw_status_cards()
             c.mod.empty() ? tx("Bir moda bağlanamadı  ·  ayrıntı için üzerine gel", "Not linked to a mod  ·  hover for details") : tx("Muhtemel sebep: ", "Likely cause: ") + c.mod, tw);
         done();
         if (hovered(3)) {
-            ImGui::SetTooltip("%s", (g.log.started + "\n" + mgr::crash_code_text(c.code) + "  ·  " + c.module + "\n"
+            ui::tooltip((g.log.started + "\n" + mgr::crash_code_text(c.code) + "  ·  " + c.module + "\n"
                 + (c.mod.empty() ? tx("Oyun çöktü; bir moda bağlanamadı (oyunun kendisi ya da DLL olmayan bir mod olabilir).\n", "The game crashed; it could not be linked to a mod (it may be the game itself or a non-DLL mod).\n")
                                  : tx("Çökme ", "The crash happened in the code of ") + c.mod + tx(" DLL modunun kodunda ya da onun çağrısı sırasında oldu.\n", " (a DLL mod), or during a call it made.\n"))
                 + tx("DLL olmayan modlar kod çalıştırmadığı için sebep olarak gösterilemez.", "Non-DLL mods run no code, so they cannot be named as the cause.")).c_str());
@@ -306,11 +322,11 @@ void draw_page_title(const char* name, const std::string& subtitle, bool actions
     // The open page is already named by the lit title above, so the head is only its one-line subtitle.
     (void)name;
     const float th = ImGui::GetFrameHeight();
-    ImGui::SetCursorPosY(p.y + (th - ImGui::GetTextLineHeight()) * 0.5f);
     ImGui::PushFont(ui::small_font());
+    ImGui::SetCursorPosY(p.y + (th - ImGui::GetTextLineHeight()) * 0.5f);
     ui::text2(subtitle.c_str());
     ImGui::PopFont();
-    ImGui::SetCursorPosY(p.y + th + 10 * u);
+    ImGui::SetCursorPosY(p.y + th + 2 * u);
     const ImVec2 after = ImGui::GetCursorPos();
     if (actions) {
         const ImGuiStyle& st = ImGui::GetStyle();
@@ -318,13 +334,20 @@ void draw_page_title(const char* name, const std::string& subtitle, bool actions
         const float refresh_w = ImGui::CalcTextSize(tx("Yenile", "Refresh")).x + st.FramePadding.x * 2;
         const bool hunt = g.tab == TabMods;
         const float hunt_w = hunt ? ImGui::CalcTextSize(tx("Çökmeyi bul", "Find crash")).x + st.FramePadding.x * 2 + st.ItemSpacing.x : 0.0f;
+        const float merge_w = hunt ? ImGui::CalcTextSize(tx("Modları birleştir", "Combine mods")).x + st.FramePadding.x * 2 + st.ItemSpacing.x : 0.0f;
         const float y = p.y + (th - ImGui::GetFrameHeight()) * 0.5f;
-        ImGui::SetCursorPos(ImVec2(ImGui::GetWindowContentRegionMax().x - folder_w - refresh_w - hunt_w - st.ItemSpacing.x, y));
+        ImGui::SetCursorPos(ImVec2(ImGui::GetWindowContentRegionMax().x - folder_w - refresh_w - hunt_w - merge_w - st.ItemSpacing.x, y));
         if (hunt) {
+            // always here: a button that appears only once two such mods are on looks like a missing feature
+            if (ui::button(tx("Modları birleştir", "Combine mods"), g.game_dir.has_value())) {
+                open_merge_window();
+            }
+            ImGui::SameLine();
+            ImGui::SetCursorPosY(y);
             if (ui::button(tx("Çökmeyi bul", "Find crash"), !g.running)) {
                 crash_hunt_start();
             }
-            ImGui::SetItemTooltip(tx("Oyunu çökerten modu bulur: modların yarısını kapatıp dener, her turda sonucu sorar.", "Finds the mod that crashes the game: it turns half the mods off, you test, and it asks the result each round."));
+            ui::item_tooltip(tx("Oyunu çökerten modu bulur: modların yarısını kapatıp dener, her turda sonucu sorar.", "Finds the mod that crashes the game: it turns half the mods off, you test, and it asks the result each round."));
             ImGui::SameLine();
             ImGui::SetCursorPosY(y);
         }
@@ -332,7 +355,7 @@ void draw_page_title(const char* name, const std::string& subtitle, bool actions
             refresh_clicked();
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
-            ImGui::SetTooltip(tx("Mod klasörünü yeniden tarar (elle eklenen ya da silinen modlar için).", "Scans the mod folder again (for mods added or deleted by hand)."));
+            ui::tooltip(tx("Mod klasörünü yeniden tarar (elle eklenen ya da silinen modlar için).", "Scans the mod folder again (for mods added or deleted by hand)."));
         }
         ImGui::SameLine();
         ImGui::SetCursorPosY(y);
@@ -341,10 +364,10 @@ void draw_page_title(const char* name, const std::string& subtitle, bool actions
         }
     }
     ImGui::SetCursorPos(after);
-    ImGui::Dummy(ImVec2(0, 4 * u));
+    ImGui::Dummy(ImVec2(0, 0));
 }
 
-// Toast, bottom-right: drifts in from the right (280 ms), stays 5 s (hover pauses the
+// Toast, bottom-right, over the page's own bottom buttons and the footer, never on them: drifts in from the right (280 ms), stays 5 s (hover pauses the
 // clock, a thin gold bar shows what is left), fades out over 200 ms. Click it or its X to close at once.
 void draw_toast()
 {
@@ -367,9 +390,9 @@ void draw_toast()
     const float out_k = out < 0 ? 1.0f : moves ? std::max(0.0f, 1.0f - out / 0.2f) : 0.0f;
     const float alpha = std::min(in_t * 2.0f, 1.0f) * out_k;
 
-    const float w = 380 * u, margin = 20 * u, pad = 16 * u;
+    const float w = 380 * u, margin = 48 * u, pad = 16 * u; // inside the right panel's frame
     const ImVec2 disp = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2(disp.x - margin + (1.0f - slide) * (w + margin), disp.y - margin), ImGuiCond_Always, ImVec2(1, 1));
+    ImGui::SetNextWindowPos(ImVec2(disp.x - margin + (1.0f - slide) * (w + margin), std::floor(disp.y - footer_height() - 14 * u - g.toast_lift)), ImGuiCond_Always, ImVec2(1, 1));
     ImGui::SetNextWindowSize(ImVec2(w, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad + 6 * u, pad));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
@@ -381,6 +404,7 @@ void draw_toast()
     const float r = 10 * u;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ui::glow(dl, p0, p1, IM_COL32(0, 0, 0, 255), 1.6f * alpha, 0);
+    dl->AddRectFilled(p0, p1, ui::with_alpha(ui::col::card, alpha)); // the panel's own fill lets a little through
     ui::frame_box(dl, p0, p1, alpha, 0.55f); // the same engraved panel as the page, warmed
     ui::diamond(dl, ImVec2(p0.x + 12 * u, p0.y + pad + ImGui::GetFontSize() * 0.5f), 3.5f * u, ui::with_alpha(ui::col::accent_hot, alpha));
 
@@ -439,7 +463,8 @@ void draw_no_game()
 
 void save_settings()
 {
-    std::ofstream(g.settings) << "[manager]\ngame_dir = " << (g.game_dir ? u8(g.game_dir->native()) : "")
+    std::ostringstream o;
+    o << "[manager]\ngame_dir = " << (g.game_dir ? u8(g.game_dir->native()) : "")
                               << "\nauto_backup = " << (g.auto_backup ? 1 : 0)
                               << "\ndetail_width = " << (int)g.detail_width
                               << "\ntext_size = " << g.text_size
@@ -451,46 +476,97 @@ void save_settings()
                               << "\nguide_done = " << (g.guide_done ? 1 : 0)
                               << "\nanimations = " << (ui::animations ? 1 : 0)
                               << "\nlanguage = " << (lang::english ? "en" : "tr") << "\n";
+    mgr::write_text(g.settings, o.str());
 }
 
-void draw_empty_state(float height, const char* title, const std::string& sentence, const std::vector<std::string>& rows)
+void draw_empty_state(const char* title, const std::string& sentence, const std::vector<EmptyRow>& rows, bool mark, float below)
 {
     const float line = ImGui::GetTextLineHeightWithSpacing();
-    const float mark = ImGui::GetFontSize() * 3.2f;
-    const float block_h = mark + line * (4.0f + 2.0f * (float)rows.size()); // rows may wrap to two lines
+    const float mark_h = ImGui::GetFontSize() * 3.2f, mark_room = mark_h + line * 0.3f + ImGui::GetStyle().ItemSpacing.y * 2;
+    // Wrapped lines make the block taller than a line count says: use the height the last frame drew.
+    ImGuiStorage* const storage = ImGui::GetStateStorage();
+    const ImGuiID height_key = ImGui::GetID(title);
+    const float text_h = storage->GetFloat(height_key, line * (rows.empty() ? 2.5f : 3.1f + (float)rows.size()));
+    mark = mark && text_h + mark_room <= ImGui::GetContentRegionAvail().y - below; // a short panel keeps the text and drops the mark
+    const float block_h = text_h + (mark ? mark_room : 0.0f);
     const float block_w = ImGui::GetContentRegionAvail().x;
     const float x0 = ImGui::GetCursorPosX();
-    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), (height - block_h) * 0.45f));
-    ImGui::SetCursorPosX(x0 + (block_w - mark) * 0.5f);
-    ui::app_mark(mark, 0.4f);
-    ImGui::Dummy(ImVec2(0, line * 0.3f));
+    // Whole pixels: a fraction would round differently from line to line and make the text tremble.
+    ImGui::SetCursorPosY(std::floor(ImGui::GetCursorPosY() + std::max(0.0f, (ImGui::GetContentRegionAvail().y - below - block_h) * 0.5f)));
+    if (mark) {
+        ImGui::SetCursorPosX(x0 + std::floor((block_w - mark_h) * 0.5f));
+        ui::app_mark(mark_h, 0.4f);
+        ImGui::Dummy(ImVec2(0, line * 0.3f));
+    }
+    const float top = ImGui::GetCursorPosY();
+    // Broken into lines by hand: ImGui's own wrapping is left-aligned, which sits lopsided under a centred heading.
+    const auto broken = [](const std::string& s, float width) {
+        std::vector<std::string> lines(1);
+        for (size_t at = 0; at < s.size();) {
+            const size_t space = s.find(' ', at);
+            const std::string word = s.substr(at, space == std::string::npos ? std::string::npos : space - at);
+            at = space == std::string::npos ? s.size() : space + 1;
+            if (!lines.back().empty() && ImGui::CalcTextSize((lines.back() + " " + word).c_str()).x > width) {
+                lines.push_back(word);
+            } else {
+                lines.back() += (lines.back().empty() ? "" : " ") + word;
+            }
+            // A word wider than the panel (a long path) goes on in the next line, cut between characters.
+            while (width > 0 && ImGui::CalcTextSize(lines.back().c_str()).x > width) {
+                std::string& full = lines.back();
+                size_t cut = 0;
+                for (size_t next = 1; next < full.size(); ++next) {
+                    if ((full[next] & 0xC0) == 0x80) {
+                        continue;
+                    }
+                    if (ImGui::CalcTextSize(full.c_str(), full.c_str() + next).x > width) {
+                        break;
+                    }
+                    cut = next;
+                }
+                if (!cut) {
+                    break;
+                }
+                std::string rest = full.substr(cut);
+                full.resize(cut);
+                lines.push_back(std::move(rest));
+            }
+        }
+        return lines;
+    };
+    const auto centre = [&](float width) { ImGui::SetCursorPosX(x0 + std::max(0.f, std::floor((block_w - width) * 0.5f))); };
     ImGui::PushFont(ui::title_font());
-    const std::string heading = std::string(title);
-    ImGui::SetCursorPosX(x0 + std::max(0.f, (block_w - ImGui::CalcTextSize(heading.c_str()).x) * 0.5f));
-    ImGui::TextUnformatted(heading.c_str());
+    for (const std::string& l : broken(title, block_w)) {
+        centre(ImGui::CalcTextSize(l.c_str()).x);
+        ImGui::TextUnformatted(l.c_str());
+    }
     ImGui::PopFont();
-    ImGui::SetCursorPosX(x0 + std::max(0.f, (block_w - ImGui::CalcTextSize(sentence.c_str()).x) * 0.5f));
-    ImGui::PushTextWrapPos(0);
-    ui::text2(sentence.c_str());
-    ImGui::PopTextWrapPos();
-    if (rows.empty()) {
-        return;
+    const ImVec2 gap = ImGui::GetStyle().ItemSpacing;
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap.x, gap.y * 0.4f)); // the lines of one text stay together
+    for (const std::string& l : broken(sentence, block_w)) {
+        centre(ImGui::CalcTextSize(l.c_str()).x);
+        ui::text2(l.c_str());
     }
-    ImGui::Dummy(ImVec2(0, line * 0.6f));
-    float rows_w = 0;
-    for (const auto& r : rows) {
-        rows_w = std::max(rows_w, ImGui::CalcTextSize(r.c_str()).x);
+    if (!rows.empty()) {
+        ImGui::Dummy(ImVec2(0, line * 0.6f + gap.y * 0.6f));
     }
-    rows_w = std::min(rows_w, block_w - ImGui::GetFontSize() * 2.0f); // longer rows wrap inside the panel
-    const float rx = x0 + std::max(0.f, (block_w - rows_w - ImGui::GetFontSize()) * 0.5f);
-    for (const auto& r : rows) {
-        ImGui::SetCursorPosX(rx);
-        ui::dot(ui::Tone::Green);
-        ImGui::SameLine();
-        ImGui::PushTextWrapPos(ImGui::GetCursorScreenPos().x - ImGui::GetWindowPos().x + rows_w);
-        ImGui::TextUnformatted(r.c_str());
-        ImGui::PopTextWrapPos();
+    const float gem = ImGui::GetTextLineHeight() * 0.42f + gap.x; // as ui::dot draws it
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (i) {
+            ImGui::Dummy(ImVec2(0, gap.y * 0.2f));
+        }
+        const std::vector<std::string> lines = broken(rows[i].text, block_w - gem * 2);
+        for (size_t k = 0; k < lines.size(); ++k) {
+            centre(ImGui::CalcTextSize(lines[k].c_str()).x + (k ? 0.0f : gem));
+            if (!k) {
+                ui::dot(rows[i].tone);
+                ImGui::SameLine();
+            }
+            ImGui::TextUnformatted(lines[k].c_str());
+        }
     }
+    storage->SetFloat(height_key, ImGui::GetCursorPosY() - top - ImGui::GetStyle().ItemSpacing.y);
+    ImGui::PopStyleVar();
 }
 
 void choose_game_dir()
@@ -579,10 +655,20 @@ void app_init(HWND hwnd)
         g.library_file = fs::path(buf) / L"EldenModManager" / L"library.ini";
         g.library = mgr::load_library(g.library_file);
     }
+    if (g.game_dir) {
+        mgr::restore_cut_installs(*g.game_dir);
+    }
     rescan_saves();
     rescan_mods();
     refresh(true);
     crash_hunt_resume();
+}
+
+void app_background()
+{
+    refresh();
+    launch_poll();
+    crash_hunt_poll();
 }
 
 void app_drop(const std::vector<std::wstring>& paths)
@@ -658,6 +744,7 @@ void app_frame()
 {
     handle_shortcuts();
     const ImGuiIO& io = ImGui::GetIO();
+    g.toast_lift = ImGui::GetFrameHeight() + ImGui::GetFontSize() / 17.0f * 26; // a panel's button row, its margin and a gap
     if (ImGui::GetTime() >= g.next_refresh) {
         refresh();
         g.next_refresh = ImGui::GetTime() + 1.0;
@@ -674,6 +761,10 @@ void app_frame()
     draw_backdrop();
     const float head = draw_header();
     const float foot = footer_height();
+    // While mods are being written nothing on the page or the footer takes clicks. It looks the same: the progress card says why.
+    const bool busy = mods_busy();
+    ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 1.0f);
+    ImGui::BeginDisabled(busy);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36 * u, 14 * u));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
     ImGui::BeginChild("page", ImVec2(0, ImGui::GetContentRegionAvail().y - foot), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -714,7 +805,10 @@ void app_frame()
         g.tab = from_tab; // draw the old page while it dims
     }
     const ImVec2 page0 = ImGui::GetWindowPos(), page1 = page0 + ImGui::GetWindowSize();
-    const ImVec2 room = ImGui::GetContentRegionAvail();
+    ImVec2 room = ImGui::GetContentRegionAvail();
+    if (g.tab == TabSettings || (g.tab == TabCoop && coop_wide_page())) {
+        room.x += ImGui::GetStyle().ScrollbarSize; // its scrollbar goes into the page margin, so the cards keep both sides
+    }
     ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + std::floor(dx * u), ImGui::GetCursorPosY() + std::floor(rise * u)));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
     ImGui::BeginChild("slide", room, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -758,6 +852,8 @@ void app_frame()
     }
     ImGui::EndChild();
     draw_footer(foot);
+    ImGui::EndDisabled();
+    ImGui::PopStyleVar();
     (void)head;
 
     draw_drop_overlay();
@@ -766,6 +862,7 @@ void app_frame()
     self_update_poll();
     coop_update_poll();
     draw_modals();
+    draw_merge_window();
     draw_crash_hunt();
     draw_guide();
     draw_eac_modal();

@@ -154,7 +154,7 @@ void add_seamless(Scan& s, std::vector<ExternalMod>& out)
     if (!s.find(L"seamlesscoop") && !s.find(L"ersc_launcher.exe")) {
         return;
     }
-    ExternalMod m { "Seamless Coop", ExternalKind::Tool };
+    ExternalMod m { "Seamless Co-op", ExternalKind::Tool };
     s.claim(m, L"seamlesscoop");
     s.claim(m, L"ersc_launcher.exe");
     s.claim_prefix(m, L"ersc_");

@@ -71,5 +71,5 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     return run_host(inst, { L"Elden Mod Manager", 1400, 900, true, init, app_frame, app_drop, [] {
         coop_update_shutdown();
         shutdown_preview();
-    } });
+    }, shutdown_preview, app_background });
 }

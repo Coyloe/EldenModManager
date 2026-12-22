@@ -32,7 +32,15 @@ void install_loader()
     const fs::path dll = *g.game_dir / L"dinput8.dll";
     if (g.loader == mgr::LoaderState::Foreign) { // keep the other mod's file
         std::error_code ec;
-        fs::copy_file(dll, fs::path(dll) += L".bak", fs::copy_options::overwrite_existing, ec);
+        fs::path kept = fs::path(dll) += L".bak";
+        for (int n = 2; fs::exists(kept, ec); ++n) { // an earlier .bak is not written over
+            kept = fs::path(dll) += L".bak" + std::to_wstring(n);
+        }
+        fs::copy_file(dll, kept, ec);
+        if (ec) {
+            g.message = tx("Diğer dinput8.dll yedeklenemedi; loader kurulmadı.", "Could not back up the other dinput8.dll; the loader was not installed.");
+            return;
+        }
     }
     g.message = mgr::install_loader(*g.game_dir, g.exe_dir / L"dinput8.dll") ? tx("Loader kuruldu.", "Loader installed.") : tx("Loader kurulamadı (dosya kilitli veya yazma izni yok).", "Could not install the loader (file locked or no write permission).");
     g.loader = mgr::loader_state(*g.game_dir, g.bundled_version);
@@ -46,7 +54,11 @@ void center_popup()
 void popup_title(const std::string& text)
 {
     ImGui::PushFont(ui::title_font());
+    const bool wrap = ui::push_dialog_wrap(); // mod names can be long
     ImGui::TextUnformatted(text.c_str());
+    if (wrap) {
+        ImGui::PopTextWrapPos();
+    }
     ImGui::PopFont();
 }
 
@@ -150,7 +162,15 @@ void poll_install()
             g.tab = TabOther;
             rescan_other = true;
         } else {
-            g_report += d.state == 1 ? p.name + tx(" kuruldu. ", " installed. ") : p.name + tx(" kurulamadı (dosya kilitli veya yazma izni yok). ", " could not be installed (file locked or no write permission). ");
+            const std::string name = p.files_name.empty() ? p.name : p.name + tx(" ve ", " and ") + p.files_name;
+            g_report += d.state == 1 ? name + tx(" kuruldu. ", " installed. ") : p.name + tx(" kurulamadı (dosya kilitli veya yazma izni yok). ", " could not be installed (file locked or no write permission). ");
+            if (d.state == 1 && !p.skipped.empty()) {
+                std::string names;
+                for (size_t i = 0; i < p.skipped.size() && i < 4; ++i) {
+                    names += (i ? ", " : "") + p.skipped[i];
+                }
+                g_report += tx("Pakette olup kopyalanmayanlar: ", "In the package but not copied: ") + names + (p.skipped.size() > 4 ? "… " : ". ");
+            }
         }
     }
     g_job.reset();
@@ -179,7 +199,7 @@ std::vector<fs::path> pick_paths(bool folders, const wchar_t* title, bool images
     dlg->SetOptions(opts | (images ? 0 : FOS_ALLOWMULTISELECT) | (folders ? FOS_PICKFOLDERS : 0));
     dlg->SetTitle(title);
     if (!folders) {
-        const COMDLG_FILTERSPEC mods[] = { { L"Mod (.dll, .exe, .zip, .7z, .rar)", L"*.dll;*.exe;*.zip;*.7z;*.rar" } };
+        const COMDLG_FILTERSPEC mods[] = { { L"Mod (.dll, .exe, .zip, .7z, .rar, .bin)", L"*.dll;*.exe;*.zip;*.7z;*.rar;*.bin" } };
         const COMDLG_FILTERSPEC pictures[] = { { tx(L"Resim (.png, .jpg, .bmp)", L"Image (.png, .jpg, .bmp)"), L"*.png;*.jpg;*.jpeg;*.bmp" } };
         dlg->SetFileTypes(1, images ? pictures : mods);
     }
@@ -215,6 +235,10 @@ void install_paths(const std::vector<fs::path>& paths)
     }
     if (g.running) {
         g.message = tx("Oyun açıkken mod kurulamaz.", "Mods cannot be installed while the game is running.");
+        return;
+    }
+    if (mod_restore_running()) {
+        g.message = tx("Mod yedeği geri yüklenirken mod kurulamaz.", "Mods cannot be installed while a mod backup is being restored.");
         return;
     }
     g.tab = TabMods; // a game-folder install switches to "Harici Modlar" when it finishes
@@ -263,7 +287,7 @@ void draw_install_progress()
     const ImVec2 p0((disp.x - w) * 0.5f, disp.y - 150 * u + rise), p1(p0.x + w, p0.y + h);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const float a = g_install_vis;
-    ui::glow(dl, p0, p1, ui::col::accent, 0.35f * a, 10 * u);
+    ui::glow(dl, p0, p1, ui::col::accent, 0.35f * a, 0);
     ui::frame_box(dl, p0, p1, a, 0.6f);
     const float pad = 20 * u;
     ImFont* tf = ui::title_font();
@@ -281,26 +305,29 @@ void draw_install_progress()
         if (s2 > 0) {
             dl->AddLine(a1, m2, ui::with_alpha(ui::col::accent_hot, a), 2.4f * u);
         }
-        ui::glow(dl, p0, p1, ui::col::accent_hot, 0.5f * (1 - t), 10 * u); // one swell of light round the card
+        ui::glow(dl, p0, p1, ui::col::accent_hot, 0.5f * (1 - t), 0); // one swell of light round the card
     } else {
         const ImVec2 cs = ImGui::CalcTextSize(g_install_count.c_str());
         dl->AddText(ImVec2(p1.x - pad - cs.x, p0.y + 16 * u), ui::with_alpha(ui::col::text2, a), g_install_count.c_str());
     }
     // The mod's name, cut to the card's width.
-    std::string name = g_install_label;
-    while (name.size() > 4 && ImGui::CalcTextSize(name.c_str()).x > w - 2 * pad) {
-        name.resize(name.size() - 4);
-        name += "…";
+    std::string kept = g_install_label, name = kept;
+    while (!kept.empty() && ImGui::CalcTextSize(name.c_str()).x > w - 2 * pad) {
+        while (kept.size() > 1 && (kept.back() & 0xC0) == 0x80) { // a whole letter at a time, not one of its bytes
+            kept.pop_back();
+        }
+        kept.pop_back();
+        name = kept + "…";
     }
     dl->AddText(ImVec2(p0.x + pad, p0.y + 44 * u), ui::with_alpha(ui::col::text2, a),
         celebrating ? (g_install_count.find('/') == std::string::npos ? std::string(tx("Hazır", "Ready")) : g_install_count.substr(g_install_count.find('/') + 2) + tx_n((size_t)atoi(g_install_count.substr(g_install_count.find('/') + 2).c_str()), " mod hazır", " mod ready", " mods ready")).c_str() : name.c_str());
     // Bar: a gold fill with a slow light travelling across it, so it never looks stuck.
     const float bh = 6 * u, by = p1.y - pad + 2 * u - bh;
     const ImVec2 b0(p0.x + pad, by), b1(p1.x - pad, by + bh);
-    dl->AddRectFilled(b0, b1, ui::with_alpha(ui::col::frame, 0.28f * a), bh * 0.5f);
+    dl->AddRectFilled(b0, b1, ui::with_alpha(ui::col::frame, 0.28f * a));
     const float fx = b0.x + (b1.x - b0.x) * std::clamp(g_install_frac, 0.0f, 1.0f);
     if (fx - b0.x > bh) {
-        ui::gradient_rect(dl, b0, ImVec2(fx, b1.y), ui::with_alpha(ui::col::accent_hot, a), ui::with_alpha(ui::col::accent_press, a), bh * 0.5f);
+        ui::gradient_rect(dl, b0, ImVec2(fx, b1.y), ui::with_alpha(ui::col::accent_hot, a), ui::with_alpha(ui::col::accent_press, a), 0);
         dl->PushClipRect(b0, ImVec2(fx, b1.y), true);
         const float t = std::fmod((float)ImGui::GetTime() * 0.7f, 1.6f) - 0.3f;
         const float sx = b0.x + (fx - b0.x) * t, sw = 46 * u;
@@ -363,6 +390,21 @@ HANDLE g_launch_process = nullptr;
 std::string g_backup_note;
 constexpr double k_steam_timeout = 240, k_steam_fallback = 40, k_steam_settle = 3, k_early_exit = 15, k_game_wait = 90;
 
+// ImGui's clock stands still while the window is minimized; a launch goes on.
+double clock_now()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// How long an ended process had run, in seconds.
+double lifetime(HANDLE process)
+{
+    FILETIME born {}, died {}, a, b;
+    GetProcessTimes(process, &born, &died, &a, &b);
+    const auto t = [](const FILETIME& f) { return (double)(((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime) / 1e7; };
+    return t(died) - t(born);
+}
+
 void set_message(const std::string& m)
 {
     g.message = g_backup_note.empty() ? m : m + "  " + g_backup_note;
@@ -401,6 +443,16 @@ void start_game()
     const bool coop = g_launch_coop;
     const bool eac = !coop && g.eac.state == mgr::EacState::On; // the co-op launcher goes around EAC itself
     g_launch_process = nullptr;
+    if (eac && mgr::loader_active_under_eac(*g.game_dir)) { // never the loader under EAC
+        const std::string error = mgr::turn_loader_off(*g.game_dir);
+        g.loader = mgr::loader_state(*g.game_dir, g.bundled_version);
+        if (!error.empty()) {
+            launch_trace("not started: the loader could not be turned off for EAC");
+            set_message(tx("Oyun başlatılmadı: EAC açık ama loader kapatılamadı. ", "Game not started: EAC is on but the loader could not be turned off. ") + error);
+            g_launch = Launch::Idle;
+            return;
+        }
+    }
     // The EAC and co-op launchers exit by design: there is no process to watch.
     const bool started = coop ? mgr::launch_coop(*g.game_dir) : mgr::launch_game(*g.game_dir, eac ? nullptr : &g_launch_process);
     launch_trace(std::string("start game: ") + (started ? "ok" : "FAILED, error " + std::to_string(GetLastError())) + (eac ? " (EAC on)" : "") + (coop ? " (co-op)" : ""));
@@ -414,12 +466,15 @@ void start_game()
         : g.loader == mgr::LoaderState::Installed ? tx("Oyun başlatıldı (EAC yok, çevrimiçi oynanmaz).", "Game started (no EAC, you cannot play online).")
                                                   : tx("Oyun başlatıldı, ama loader kurulu değil: modlar yüklenmez.", "Game started, but the loader is not installed: mods will not load."));
     g_launch = Launch::Started;
-    g_launch_at = ImGui::GetTime();
+    g_launch_at = clock_now();
 }
 
 void poll_launch()
 {
-    const double now = ImGui::GetTime();
+    const double now = clock_now();
+    if (g_launch == Launch::WaitSteam && mods_busy()) {
+        return; // the game starts once the mods are written
+    }
     if (g_launch == Launch::WaitSteam) {
         static double ready_at = 0; // Steam reports a user a moment before its API answers games
         if (!mgr::steam_running()) {
@@ -456,8 +511,10 @@ void poll_launch()
         const double age = now - g_launch_at;
         if (g_launch_process && WaitForSingleObject(g_launch_process, 0) == WAIT_OBJECT_0) {
             GetExitCodeProcess(g_launch_process, &code);
-            set_message(tx("Oyun hemen kapandı (çıkış kodu ", "The game closed right away (exit code ") + std::to_string(code)
-                + tx("). Steam açık ve giriş yapılmış mı? Bir daha dene; olmazsa Günlük sekmesine bak.", "). Is Steam open and signed in? Try again; if it still fails, check the Log tab."));
+            if (lifetime(g_launch_process) < k_early_exit) { // else it was played, and noticed late (the PC slept)
+                set_message(tx("Oyun hemen kapandı (çıkış kodu ", "The game closed right away (exit code ") + std::to_string(code)
+                    + tx("). Steam açık ve giriş yapılmış mı? Bir daha dene; olmazsa Günlük sekmesine bak.", "). Is Steam open and signed in? Try again; if it still fails, check the Log tab."));
+            }
         } else if (age < k_early_exit || (!g_launch_process && !g.running && age < k_game_wait)) {
             return; // with EAC there is no process to watch: wait until the game itself shows up
         } else if (g.running && age < k_game_wait) { // older: the window sat minimized, the moment has passed
@@ -471,6 +528,11 @@ void poll_launch()
     }
 }
 } // namespace
+
+void launch_poll()
+{
+    poll_launch();
+}
 
 // Closing asks the game first (WM_CLOSE, like Alt+F4); a game still open after k_close_wait can be ended by force.
 static double g_close_at = 0;
@@ -489,9 +551,28 @@ bool launch_waiting()
     return g_launch == Launch::WaitSteam;
 }
 
+bool mods_busy()
+{
+    return g_job != nullptr || mod_restore_running();
+}
+
 static void begin_launch()
 {
+    if (mods_busy()) {
+        g.message = tx("Modlar yazılırken oyun başlatılamaz; bitmesini bekle.", "The game cannot start while mods are being written; wait for it to finish.");
+        return;
+    }
+    if (coop_updating()) { // its files are half old, half new until it is done
+        g.message = tx("Seamless Co-op güncellenirken oyun başlatılamaz; bitmesini bekle.", "The game cannot start while Seamless Co-op is being updated; wait for it to finish.");
+        return;
+    }
     g_backup_note = auto_backup_before_launch(); // a failed backup does not stop the launch
+    // A crash search switches mods on and off: rebuilding the merged mod under it would change what is being tested.
+    if (!crash_hunt_active() && (g_launch_coop || g.eac.state != mgr::EacState::On)) { // with EAC no mod loads
+        if (const std::string merge = merge_before_launch(); !merge.empty()) {
+            g_backup_note += (g_backup_note.empty() ? "" : "  ") + merge;
+        }
+    }
     launch_trace(std::string("click: steam installed=") + (mgr::steam_installed() ? "1" : "0") + " running=" + (mgr::steam_running() ? "1" : "0")
         + " process=" + (mgr::steam_process_up() ? "1" : "0") + " game=" + u8(g.game_dir->native()));
     if (mgr::steam_running()) {
@@ -501,7 +582,7 @@ static void begin_launch()
     } else {
         mgr::open_steam();
         g_launch = Launch::WaitSteam;
-        g_launch_at = ImGui::GetTime();
+        g_launch_at = clock_now();
         set_message(tx("Steam açılıyor; giriş yapılınca oyun kendiliğinden başlayacak.", "Opening Steam; the game will start by itself once you sign in."));
     }
 }
@@ -531,30 +612,49 @@ void draw_launch_button()
         return;
     }
     g_close_at = 0;
-    if (ui::primary_button(launch_label(), !launch_waiting())) {
+    if (ui::primary_button(launch_label(), !launch_waiting() && !coop_updating())) {
         launch_clicked();
     }
 }
 
 void loader_action_clicked()
 {
-    if (g.loader == mgr::LoaderState::Foreign) {
+    if (loader_active_with_eac()) {
+        const std::string error = mgr::turn_loader_off(*g.game_dir);
+        g.message = error.empty() ? tx("Loader kapatıldı: EAC açıkken modlar yüklenmez.", "Loader turned off: mods do not load while EAC is on.") : error;
+        g.loader = mgr::loader_state(*g.game_dir, g.bundled_version);
+    } else if (g.loader == mgr::LoaderState::Foreign) {
         g_ask_foreign = true;
     } else {
         install_loader();
     }
 }
 
+bool loader_active_with_eac()
+{
+    return g.eac.state == mgr::EacState::On && (g.loader == mgr::LoaderState::Installed || g.loader == mgr::LoaderState::Outdated);
+}
+
+bool loader_action_shown()
+{
+    return loader_active_with_eac() || (g.loader != mgr::LoaderState::Installed && g.bundled_version && g.eac.state != mgr::EacState::On);
+}
+
 void draw_loader_action()
 {
-    if (g.loader == mgr::LoaderState::Installed || !g.bundled_version || g.eac.state == mgr::EacState::On) {
+    if (!loader_action_shown()) {
         return;
     }
-    const char* label = g.loader == mgr::LoaderState::Outdated ? tx("Güncelle", "Update") : g.loader == mgr::LoaderState::Foreign ? tx("Yine de kur", "Install anyway") : tx("Kur", "Install");
+    const char* label = loader_active_with_eac() ? tx("Kapat", "Turn off") : g.loader == mgr::LoaderState::Outdated ? tx("Güncelle", "Update") : g.loader == mgr::LoaderState::Foreign ? tx("Yine de kur", "Install anyway") : tx("Kur", "Install");
     ImGui::PushFont(ui::small_font());
-    if (ui::primary_button(label, !g.running)) {
+    // Compact, so it fits the label's line. The cursor marks the slot's right edge and that line's middle.
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 2.0f * ImGui::GetFontSize() / 14.0f));
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() - ImGui::CalcTextSize(label).x - ImGui::GetStyle().FramePadding.x * 2);
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetFrameHeight() * 0.5f);
+    if (ui::button(label, !g.running)) {
         loader_action_clicked();
     }
+    ImGui::PopStyleVar();
     ImGui::PopFont();
 }
 
@@ -611,7 +711,7 @@ LogLine explain(const std::string& line)
     if (p[0] == "SESSION") return { tx("OTURUM", "SESSION"), tx("Oyun açıldı  ·  ", "Game started  ·  ") + at(1) + "  ·  loader " + at(2) + (at(3).empty() ? "" : tx("  ·  oyun ", "  ·  game ") + at(3)), line, ui::col::gold };
     if (p[0] == "LOADED") return { tx("YÜKLENDİ", "LOADED"), at(1) + tx("  ·  DLL mod çalışıyor", "  ·  DLL mod running"), line, ui::col::green };
     if (p[0] == "FAILED") return { tx("HATA", "ERROR"), at(1) + tx(" yüklenemedi  ·  Windows hata kodu ", " failed to load  ·  Windows error code ") + at(2), line, ui::col::red };
-    if (p[0] == "FILES") return { "MOD", at(1) + "  ·  " + at(2) + tx(" dosya oyuna verilecek", " file(s) passed to the game"), line, ui::col::green };
+    if (p[0] == "FILES") return { "MOD", at(1) + "  ·  " + at(2) + tx_n((size_t)atoi(at(2).c_str()), " dosya oyuna verilecek", " file passed to the game", " files passed to the game"), line, ui::col::green };
     if (p[0] == "DISABLED") return { tx("KAPALI", "OFF"), at(1) + tx("  ·  kapalı olduğu için yüklenmedi", "  ·  not loaded because it is off"), line, ui::col::text2 };
     if (p[0] == "HOOKFAIL") {
         return { tx("UYARI", "WARNING"), at(2) == "pattern not found" ? at(1) + tx(" oyunda bulunamadı (oyun güncellendi mi?): o dosyalar değiştirilemez", " was not found in the game (was the game updated?): those files cannot be replaced")
@@ -635,12 +735,14 @@ LogLine explain(const std::string& line)
     if (starts(line, "Crash detector on")) return { tx("BİLGİ", "INFO"), tx("Çökme izleme açık: oyun çökerse sebebi buraya yazılır", "Crash detection on: if the game crashes, the reason is written here"), line, ui::col::info };
     if (starts(line, "Crash detector off")) return { tx("UYARI", "WARNING"), tx("Çökme izleme kapalı: günlük dosyasına yazılamıyor", "Crash detection off: the log file cannot be written"), line, ui::col::orange };
     if (starts(line, "Found ") && line.ends_with(" DLL mods")) {
-        return { tx("BİLGİ", "INFO"), line.substr(6, line.size() - 15) + tx(" DLL mod bulundu", " DLL mod(s) found"), line, ui::col::info };
+        return { tx("BİLGİ", "INFO"), line.substr(6, line.size() - 15) + tx_n((size_t)atoi(line.substr(6).c_str()), " DLL mod bulundu", " DLL mod found", " DLL mods found"), line, ui::col::info };
     }
     if (starts(line, "Co-op mod list")) return { tx("BİLGİ", "INFO"), tx("Co-op oturumu: co-op mod listesi kullanıldı", "Co-op session: the co-op mod list was used"), line, ui::col::info };
     if (starts(line, "No file mods found")) return { tx("BİLGİ", "INFO"), tx("Açık (DLL olmayan) mod yok; dosya kancaları kurulmadı", "No file (non-DLL) mods are on; file hooks were not installed"), line, ui::col::info };
     if (starts(line, "Folder unreadable: ")) return { tx("UYARI", "WARNING"), tx("Klasör okunamadı: ", "Could not read the folder: ") + line.substr(19), line, ui::col::orange };
-    return { "", line, line, ui::col::text2 };
+    if (line == "Logos skipped") return { tx("BİLGİ", "INFO"), tx("Açılış logoları geçildi", "Intro logos skipped"), line, ui::col::info };
+    if (starts(line, "regulation.bin is too big") || starts(line, "[load_after]")) return { tx("UYARI", "WARNING"), line, line, ui::col::orange };
+    return { tx("BİLGİ", "INFO"), line, line, ui::col::info };
 }
 
 } // namespace
@@ -715,12 +817,16 @@ void draw_log(float height)
     }
     ui::begin_card("log", ImVec2(0, height));
     if (g.log_lines.empty()) {
-        ui::text2(tx("Günlük yok: oyun bu loader ile henüz açılmadı.", "No log: the game has not been started with this loader yet."));
-        if (ui::button(tx("Sorun bildir", "Report a problem"))) {
+        const float gap = ImGui::GetTextLineHeightWithSpacing() * 0.6f;
+        const char* const label = tx("Sorun bildir", "Report a problem");
+        draw_empty_state(tx("Henüz günlük yok", "No log yet"), tx("Oyun bu loader ile henüz açılmadı.", "The game has not been started with this loader yet."), {}, true, ImGui::GetFrameHeightWithSpacing() + gap);
+        ImGui::Dummy(ImVec2(0, gap));
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::floor((ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(label).x) * 0.5f - ImGui::GetStyle().FramePadding.x));
+        if (ui::button(label)) {
             ImGui::SetClipboardText(build_report().c_str());
             g.message = tx("Sorun raporu panoya kopyalandı.", "Problem report copied to the clipboard.");
         }
-        ImGui::SetItemTooltip(tx("Sürümleri ve mod listesini panoya kopyalar; mod yapımcısına yapıştırabilirsin.", "Copies the versions and mod list to the clipboard; you can paste it to a mod author."));
+        ui::item_tooltip(tx("Sürümleri ve mod listesini panoya kopyalar; yapıştırıp mod yapımcısına gönderebilirsin.", "Copies the versions and mod list to the clipboard; you can paste it into a message to a mod author."));
         ui::end_card();
         return;
     }
@@ -745,11 +851,11 @@ void draw_log(float height)
         copied = tx("Sorun raporu panoya kopyalandı", "Problem report copied to the clipboard");
         copied_at = ImGui::GetTime();
     }
-    ImGui::SetItemTooltip(tx("Sürümleri, mod listesini ve son oturumu panoya kopyalar; mod yapımcısına yapıştırabilirsin. Kullanıcı klasörün gizlenir.", "Copies the versions, mod list and last session to the clipboard; you can paste it to a mod author. Your user folder is hidden."));
+    ui::item_tooltip(tx("Sürümleri, mod listesini ve son oturumu panoya kopyalar; yapıştırıp mod yapımcısına gönderebilirsin. Kullanıcı klasörün gizlenir.", "Copies the versions, mod list and last session to the clipboard; you can paste it into a message to a mod author. Your user folder is hidden."));
     ImGui::SameLine();
     if (ui::button(copy_all)) {
         ImGui::SetClipboardText(g.log_text.c_str());
-        copied = tx("Bütün log panoya kopyalandı", "Whole log copied to the clipboard");
+        copied = tx("Günlüğün tamamı panoya kopyalandı", "Whole log copied to the clipboard");
         copied_at = ImGui::GetTime();
     }
     ImGui::Separator();
@@ -772,7 +878,7 @@ void draw_log(float height)
             copied_at = ImGui::GetTime();
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(0xF2, 0xE9, 0xD8, 10), 3);
+            ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ui::with_alpha(ui::col::text, 0.04f));
         }
         ImGui::SetCursorPos(at);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(l.color));
@@ -798,10 +904,10 @@ void draw_drop_overlay()
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const ImVec2 size = ImGui::GetIO().DisplaySize;
     const float inset = ImGui::GetFontSize() * 1.5f;
-    dl->AddRectFilled(ImVec2(0, 0), size, IM_COL32(0x10, 0x0D, 0x09, 230));
+    dl->AddRectFilled(ImVec2(0, 0), size, ui::with_alpha(ui::col::window, 0.9f));
     const ImU32 edge = g.running ? ui::col::red : ui::col::accent;
-    ui::glow(dl, ImVec2(inset, inset), ImVec2(size.x - inset, size.y - inset), edge, 1.0f, inset);
-    dl->AddRect(ImVec2(inset, inset), ImVec2(size.x - inset, size.y - inset), edge, inset, 0, 2.5f);
+    ui::glow(dl, ImVec2(inset, inset), ImVec2(size.x - inset, size.y - inset), edge, 1.0f, 0);
+    ui::chamfer_rect(dl, ImVec2(inset, inset), ImVec2(size.x - inset, size.y - inset), inset, 0, edge);
     const char* title = g.running ? tx("Oyun açıkken kurulum yapılamaz", "Cannot install while the game is running") : tx("Bırak, kurulsun", "Drop to install");
     const char* sub = tx(".dll, .exe, .zip, .7z, .rar veya mod klasörü", ".dll, .exe, .zip, .7z, .rar or a mod folder");
     ImFont* tf = ui::title_font();
@@ -814,7 +920,7 @@ void draw_drop_overlay()
 void draw_modals()
 {
     draw_config_editor();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui::dialog_padding());
     if (!g.pending.empty() && !ImGui::IsPopupOpen("overwrite")) {
         ImGui::OpenPopup("overwrite");
     }
@@ -836,7 +942,11 @@ void draw_modals()
                     names += (names.empty() ? "" : ", ") + n;
                 }
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
-                ImGui::TextUnformatted((std::to_string(p.clash_files) + tx(" dosya şu modlarla çakışıyor: ", " files clash with: ") + names).c_str());
+                const bool wrap = ui::push_dialog_wrap();
+                ImGui::TextUnformatted((std::to_string(p.clash_files) + tx_n((size_t)p.clash_files, " dosya şu modlarla çakışıyor: ", " file clashes with: ", " files clash with: ") + names).c_str());
+                if (wrap) {
+                    ImGui::PopTextWrapPos();
+                }
                 ImGui::PopStyleColor();
                 ui::text2(tx("Çakışan dosyada listede önde olan modunki kullanılır.", "For a clashing file, the mod higher in priority wins."));
             }
@@ -863,7 +973,8 @@ void draw_modals()
                 }
             }
             if (p.exists) {
-                ui::text2(tx("Eski dosyalar silinip yenisi kurulsun mu?", "Delete the old files and install the new ones?"));
+                ui::text2(p.game_folder || p.kind == mgr::ModKind::Dll ? tx("Program dosyaları yenilensin mi? Ayar dosyaların korunur.", "Replace the program files? Your settings files are kept.")
+                                        : tx("Eski dosyalar silinip yenisi kurulsun mu?", "Delete the old files and install the new ones?"));
             }
             ImGui::Dummy(ImVec2(0, 4));
             const char* go = p.exists ? tx("Üzerine yaz", "Overwrite") : tx("Yine de kur", "Install anyway");
@@ -873,7 +984,7 @@ void draw_modals()
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if (ui::button(tx("Vazgeç", "Cancel"))) {
+            if (ui::cancel_button(tx("Vazgeç", "Cancel"))) {
                 mgr::discard_install(p);
                 g.pending.erase(g.pending.begin());
                 ImGui::CloseCurrentPopup();
@@ -892,14 +1003,14 @@ void draw_modals()
     if (ImGui::BeginPopupModal("foreign", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         popup_title(tx("Başka bir dinput8.dll var", "There is another dinput8.dll"));
         ui::text2(tx("Oyun klasöründe başka bir modun dinput8.dll dosyası var.", "The game folder has another mod's dinput8.dll."));
-        ui::text2(tx("Üzerine yazılırsa o mod çalışmaz. Eski dosya dinput8.dll.bak olarak saklanır.", "If you overwrite it, that mod will stop working. The old file is kept as dinput8.dll.bak."));
+        ui::text2(tx("Üzerine yazılırsa o mod çalışmaz. Eski dosya yanına .bak uzantısıyla saklanır.", "If you overwrite it, that mod will stop working. The old file is kept beside it as a .bak file."));
         ImGui::Dummy(ImVec2(0, 4));
         if (ui::primary_button(tx("Loader'ı kur", "Install loader"))) {
             install_loader();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ui::button(tx("Vazgeç", "Cancel"))) {
+        if (ui::cancel_button(tx("Vazgeç", "Cancel"))) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();

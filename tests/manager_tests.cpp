@@ -24,6 +24,9 @@ void run_update_tests();            // update_tests.cpp
 void run_mod_backup_tests();        // mod_backup_tests.cpp
 void run_coop_tests();              // coop_tests.cpp
 void run_profile_tests();           // profile_tests.cpp
+void run_regulation_tests();      // regulation_tests.cpp
+void dump_regulation(const char* in, const char* out);
+void dump_merge(int count, char** files);
 void run_extras_tests();            // extras_tests.cpp
 
 void test_steam_ready_needs_a_live_steam_and_a_user()
@@ -510,6 +513,14 @@ static void test_coop_list_is_separate_from_the_main_list()
 
 int main(int argc, char** argv)
 {
+    if (argc == 4 && std::string_view(argv[1]) == "reg") {
+        dump_regulation(argv[2], argv[3]);
+        return 0;
+    }
+    if (argc >= 4 && std::string_view(argv[1]) == "merge") { // game file, output, then mod files, winner first
+        dump_merge(argc - 2, argv + 2);
+        return 0;
+    }
     if (argc > 1) { // read only: a .sl2 / .co2 save, or the other-mods scan of a real game folder
         const fs::path arg(argv[1]);
         if (arg.extension() == ".sl2" || arg.extension() == ".co2") {
@@ -539,6 +550,7 @@ int main(int argc, char** argv)
     run_coop_tests();
     run_profile_tests();
     run_extras_tests();
+    run_regulation_tests();
     test_steam_ready_needs_a_live_steam_and_a_user();
     test_install_single_dll();
     test_install_wrapped_dll_with_its_folder();

@@ -25,11 +25,22 @@ std::wstring wide(std::string_view s);
 // A line without '=' is a key with an empty value ([disabled] lists bare names).
 using IniSection = std::vector<std::pair<std::string, std::string>>;
 using Ini = std::map<std::string, IniSection>;
+// A name in quotes ("#1 Mod" = mods\#1 Mod) is taken as it is: '#', ';', '[' and '=' would otherwise mean something else.
 Ini read_ini(const fs::path& file);
+std::string ini_key(const std::string& name); // the name as a line may start with it: quoted when it has to be
+// "X.emm-new" / "X.emm-old": what an install that was cut off leaves in mods\. Never a mod.
+bool is_install_leftover(const fs::path& p);
 const std::string* ini_get(const Ini& ini, const std::string& section, const std::string& key);
+
+// A [files] path may be any folder except the game folder, one that holds it, or mods\ itself: a line with no
+// "name = " part or no folder resolves to one of those, and removing that row would delete the game.
+bool is_mod_folder(const fs::path& game_dir, const fs::path& folder);
 
 // Mod names in [disabled] are skipped, case-insensitive. Name = DLL stem or file mod folder/[files] key.
 bool is_disabled(const Ini& ini, const std::string& name);
+// A line "X" switches off everything named X. When a DLL mod and a file mod share a name, "X.dll" and "X/" mean one of them.
+bool is_dll_disabled(const Ini& ini, const std::string& name);
+bool is_folder_disabled(const Ini& ini, const std::string& name);
 
 // The config as a co-op session sees it: [disabled_coop] takes the place of [disabled]. Without that section, co-op
 // uses [disabled] too. The manager starts co-op with EMM_COOP set.

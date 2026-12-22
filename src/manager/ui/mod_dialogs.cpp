@@ -39,6 +39,7 @@ std::string carry_out()
         }
         const bool was_selected = is_selected(d.mod);
         mgr::library_rename_mod(g.library, d.mod, name);
+        updates_rename_mod(d.mod, name);
         save_library();
         const fs::path store = g.library_file.parent_path() / L"profiles.ini";
         if (auto profiles = mgr::load_profiles(store); profiles && !profiles->empty()) { // unreadable: left alone
@@ -86,6 +87,7 @@ std::string carry_out()
         if (ok) {
             mgr::remove_preview(g.previews_dir, d.mod.name, true);
             mgr::library_remove_mod(g.library, d.mod);
+            updates_remove_mod(d.mod);
             g.message = d.mod.name + tx(" kaldırıldı.", " removed.");
             save_library();
             if (was_selected) {
@@ -153,21 +155,23 @@ void draw_mod_dialogs()
         ImGui::OpenPopup("mod_dialog");
     }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui::dialog_padding());
     if (ImGui::BeginPopupModal("mod_dialog", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         const float w = ImGui::GetFontSize() * 30;
         bool ok = false;
         if (d.ask == Ask::DeleteMod || d.ask == Ask::DeleteFolder) {
             const bool mod = d.ask == Ask::DeleteMod;
-            ui::title(mod ? tx("\"", "Remove \"") + std::string(d.mod.name) + tx("\" kaldırılsın mı?", "\"?") : tx("\"", "Remove the folder \"") + std::string(d.folder) + tx("\" klasörü kaldırılsın mı?", "\"?"), w);
+            ui::title(mod ? tx("\"", "Remove \"") + std::string(d.mod.name) + tx("\" kaldırılsın mı?", "\"?") : tx("\"", "Delete the folder \"") + std::string(d.folder) + tx("\" klasörü silinsin mi?", "\"?"), ImGui::GetCursorPosX() + w);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
             ui::text2(mod ? tx("Dosyalar Geri Dönüşüm Kutusu'na taşınır.", "The files will move to the Recycle Bin.") : tx("İçindeki modlar silinmez, yalnızca klasörden çıkar.", "The mods inside are not deleted, they only leave the folder."));
+            ImGui::PopTextWrapPos();
             ImGui::Dummy(ImVec2(0, 4));
             ok = ui::danger_button(mod ? tx("Kaldır", "Remove") : tx("Klasörü sil", "Delete folder"), !mod || !g.running);
         } else {
             ui::title(std::string(d.ask == Ask::RenameMod ? tx("Modu yeniden adlandır", "Rename mod")
                           : d.ask == Ask::NewFolder     ? tx("Yeni klasör", "New folder")
                                                         : tx("Klasörü yeniden adlandır", "Rename folder")),
-                w);
+                ImGui::GetCursorPosX() + w);
             if (ImGui::IsWindowAppearing()) {
                 ImGui::SetKeyboardFocusHere();
             }

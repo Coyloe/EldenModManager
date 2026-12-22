@@ -16,7 +16,7 @@
 
 ## Neler yapabilirsiniz?
 
-- **Modlar:** pencereye sürükleyip kurun, tek tıkla açıp kapatın, sıralayın, klasör ve profil yapın, hepsini yedekleyin.
+- **Modlar:** pencereye sürükleyip kurun, tek tıkla açıp kapatın, sıralayın, klasör ve profil yapın, aynı oyun verisini (`regulation.bin`) değiştiren modları birleştirin, hepsini yedekleyin.
 - **İnceleme:** modun değiştirdiği teçhizatı 3D görün, çakışan dosyaları bulun.
 - **Çökmeler:** modların yarısını kapata kapata sorunlu modu bulun.
 - **Kayıtlar:** elle ya da oyun açılışında otomatik yedekleyin, geri yükleyin, rün ve nitelikleri düzenleyin.

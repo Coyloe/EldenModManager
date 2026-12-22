@@ -45,7 +45,7 @@ fn open_folders() {
         (tx(c"Mod klasörü", c"Mod folder"), ui::FOLDER_MODS),
         (tx(c"Kayıt yedekleri", c"Save backups"), ui::FOLDER_SAVE_BACKUPS),
         (tx(c"Oyun kayıtları", c"Game saves"), ui::FOLDER_GAME_SAVES),
-        (tx(c"Yükleyici günlüğü", c"Loader log"), ui::FOLDER_LOADER_LOG),
+        (tx(c"Loader günlüğü", c"Loader log"), ui::FOLDER_LOADER_LOG),
     ];
     for (label, which) in rest {
         if ui::wrapped_button(label, ui::folder_ready(which)) {

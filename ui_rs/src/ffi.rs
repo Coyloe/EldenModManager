@@ -65,7 +65,6 @@ unsafe extern "C" {
     pub fn emm_toggle(id: *const c_char, on: bool) -> bool;
     pub fn emm_button(label: *const c_char) -> bool;
     pub fn emm_button_enabled(label: *const c_char, enabled: bool) -> bool;
-    pub fn emm_primary_button(label: *const c_char) -> bool;
     pub fn emm_input_text_hint(id: *const c_char, hint: *const c_char, buffer: *mut c_char, size: i32) -> bool;
     pub fn emm_text_disabled(text: *const c_char);
     pub fn emm_text_wrapped(text: *const c_char, red: bool);

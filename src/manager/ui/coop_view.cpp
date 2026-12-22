@@ -78,7 +78,7 @@ void switch_row(const char* key, const char* name)
     ImGui::TextUnformatted(name);
 }
 
-void slider_row(const char* key, const char* name, int max)
+void slider_row(const char* key, const char* name, int max, float column)
 {
     const auto it = g_edit.find(key);
     if (it == g_edit.end()) {
@@ -86,25 +86,34 @@ void slider_row(const char* key, const char* name, int max)
     }
     int v = std::atoi(it->second.c_str());
     ImGui::PushID(key);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
-    if (ImGui::SliderInt("##v", &v, 0, max)) { // Ctrl+click types any value
+    ui::row_label(name, column);
+    if (ui::slider_int("##v", &v, 0, max, ImGui::GetFontSize() * 18)) {
         it->second = std::to_string(std::max(0, v));
     }
-    ImGui::SameLine();
-    ImGui::TextUnformatted(name);
     ImGui::PopID();
 }
 
-void draw_missing(float height)
+void draw_missing()
 {
-    draw_empty_state(height - ImGui::GetFrameHeight() * 1.6f, tx("Seamless Co-op kurulu değil", "Seamless Co-op is not installed"),
+    const float gap = ImGui::GetTextLineHeightWithSpacing() * 0.6f; // the same step as between the sentence and the rows
+    draw_empty_state(tx("Seamless Co-op kurulu değil", "Seamless Co-op is not installed"),
         tx("Nexus'tan zip dosyasını indir, sonra \"Zip'ten kur\" ile seç ya da pencereye sürükle.", "Download the zip from Nexus, then pick it with \"Install from zip\" or drag it onto the window."),
-        { tx("Arkadaşlarınla kesintisiz çevrimiçi oyun", "Seamless online play with your friends"), tx("Şifre ve zorluk ayarları bu sayfada", "Password and difficulty settings are on this page") });
-    if (ui::button(tx("Nexus sayfasını aç", "Open Nexus page"))) {
+        { tx("Arkadaşlarınla kesintisiz çevrimiçi oyun", "Seamless online play with your friends"), tx("Şifre ve zorluk ayarları bu sayfada", "Password and difficulty settings are on this page") },
+        true, ImGui::GetFrameHeightWithSpacing() + gap);
+    ImGui::Dummy(ImVec2(0, gap));
+    // Both as wide as the longer label, so the space between them sits on the centre line of the text.
+    const char* const open = tx("Nexus sayfasını aç", "Open Nexus page");
+    const char* const install = tx("Zip'ten kur", "Install from zip");
+    const float button_w = std::ceil(std::max(ImGui::CalcTextSize(open).x, ImGui::CalcTextSize(install).x) + ImGui::GetStyle().FramePadding.x * 2);
+    const float pair_w = button_w * 2 + ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.f, (ImGui::GetContentRegionAvail().x - pair_w) * 0.5f));
+    ui::set_next_button_width(button_w);
+    if (ui::button(open)) {
         ShellExecuteW(g.hwnd, L"open", L"https://www.nexusmods.com/eldenring/mods/510", nullptr, nullptr, SW_SHOWNORMAL);
     }
     ImGui::SameLine();
-    if (ui::primary_button(tx("Zip'ten kur", "Install from zip"), !g.running)) {
+    ui::set_next_button_width(button_w);
+    if (ui::button(install, !g.running)) {
         install_paths(pick_paths(false, tx(L"Seamless Co-op zip dosyası", L"Seamless Co-op zip file")));
     }
 }
@@ -113,13 +122,17 @@ void draw_missing(float height)
 
 void coop_reload() { g_loaded = false; }
 
+bool coop_wide_page() { return g_sub != 0 && g.game_dir && mgr::coop_installed(*g.game_dir); }
+
+float page_scroll_width(bool scrolls) { return ImGui::GetContentRegionAvail().x - (scrolls ? 0.0f : ImGui::GetStyle().ScrollbarSize); }
+
 std::string coop_store() { return g_loaded ? store() : std::string(); }
 
 void draw_coop(float height)
 {
     if (!mgr::coop_installed(*g.game_dir)) {
         g_loaded = false;
-        draw_missing(height);
+        draw_missing();
         return;
     }
     if (!g_loaded || !dirty()) {
@@ -132,7 +145,18 @@ void draw_coop(float height)
     const float top = ImGui::GetCursorPosY();
 
     const bool no_password = g_edit.count("cooppassword") && g_edit["cooppassword"].empty();
-    if (ui::primary_button(launch_waiting() ? tx("Steam bekleniyor…", "Waiting for Steam…") : tx("Co-op ile başlat", "Start with co-op"), !g.running && !launch_waiting() && !coop_updating())) {
+    // The tabs on the left as on the other pages; what the page does on the right, its text level with theirs.
+    const ImVec2 row = ImGui::GetCursorPos();
+    const float right = row.x + (g_sub == 0 ? ImGui::GetContentRegionAvail().x : page_scroll_width(false));
+    const char* const subs[] = { tx("Modlar", "Mods"), tx("Arkadaşlar", "Friends"), tx("Ayarlar", "Settings") };
+    ui::segmented("coop_sub", &g_sub, subs, 3);
+    const ImVec2 below = ImGui::GetCursorPos();
+    const char* const start = launch_waiting() ? tx("Steam bekleniyor…", "Waiting for Steam…") : tx("Co-op ile başlat", "Start with co-op");
+    const char* const hunt = tx("Çökmeyi bul", "Find crash");
+    const float pad2 = ImGui::GetStyle().FramePadding.x * 2, button_y = row.y + ui::beside_tabs_y();
+    float x = right - ImGui::CalcTextSize(start).x - pad2;
+    ImGui::SetCursorPos(ImVec2(x, button_y));
+    if (ui::button(start, !g.running && !launch_waiting() && !coop_updating())) {
         const std::string error = store();
         if (!error.empty()) {
             g.message = error;
@@ -142,24 +166,25 @@ void draw_coop(float height)
             launch_coop_clicked();
         }
     }
-    ImGui::SameLine();
-    const char* const subs[] = { tx("Modlar", "Mods"), tx("Arkadaşlar", "Friends"), tx("Ayarlar", "Settings") };
-    ui::segmented("coop_sub", &g_sub, subs, 3);
     if (g_sub == 0) {
-        ImGui::SameLine();
-        if (ui::button(tx("Çökmeyi bul", "Find crash"), !g.running)) {
+        x -= ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(hunt).x + pad2;
+        ImGui::SetCursorPos(ImVec2(x, button_y));
+        if (ui::button(hunt, !g.running)) {
             crash_hunt_start(true);
         }
-        ImGui::Spacing();
+    }
+    ImGui::SetCursorPos(below);
+    if (g_sub == 0) {
         draw_coop_mods(height - (ImGui::GetCursorPosY() - top));
         return;
     }
-    ImGui::Spacing();
     if (g_sub == 1) {
         draw_coop_friends(height - (ImGui::GetCursorPosY() - top));
         return;
     }
-    ImGui::BeginChild("coop", ImVec2(0, height - (ImGui::GetCursorPosY() - top)));
+    static bool scrolls = false;
+    ImGui::BeginChild("coop", ImVec2(page_scroll_width(scrolls), height - (ImGui::GetCursorPosY() - top)));
+    scrolls = ImGui::GetScrollMaxY() > 0;
     if (ui::button(tx("Kaydet", "Save"), dirty())) {
         const std::string error = store();
         g.message = error.empty() ? tx("Co-op ayarları kaydedildi.", "Co-op settings saved.") : error;
@@ -172,7 +197,6 @@ void draw_coop(float height)
         ImGui::SameLine();
         ui::text2(tx("Kaydedilmemiş değişiklik var.", "There are unsaved changes."));
     }
-    ImGui::Spacing();
 
     draw_coop_update_card();
 
@@ -185,6 +209,11 @@ void draw_coop(float height)
     }
     ui::end_card();
 
+    const char* const names[] = { tx("Düşman canı", "Enemy health"), tx("Düşman hasarı", "Enemy damage"), tx("Düşman duruşu", "Enemy posture"),
+        tx("Boss canı", "Boss health"), tx("Boss hasarı", "Boss damage"), tx("Boss duruşu", "Boss posture") };
+    const char* const volume = tx("Açılış ses düzeyi", "Intro volume");
+    const float column = ui::label_column({ tx("Baş üstü göstergesi", "Overhead player display"), volume, names[0], names[1], names[2], names[3], names[4], names[5] }); // one for both cards
+
     begin_setting("coop_rules", tx("Oyun kuralları", "Game rules"), tx("Oturumu kuran kişinin ayarları geçerli olur.", "The host's settings apply."));
     switch_row("allow_invaders", tx("İstilacılar dünyana girebilsin", "Invaders can enter your world"));
     switch_row("death_debuffs", tx("Ölünce ceza alınsın (dinlenene kadar)", "Penalty on death (until you rest)"));
@@ -195,8 +224,9 @@ void draw_coop(float height)
     if (const auto it = g_edit.find("overhead_player_display"); it != g_edit.end()) {
         const char* const shows[] = { "Normal", tx("Hiçbir şey", "Nothing"), "Ping", tx("Seviye", "Level"), tx("Ölüm sayısı", "Death count"), tx("Seviye ve ping", "Level and ping") };
         int v = std::clamp(std::atoi(it->second.c_str()), 0, 5);
+        ui::row_label(tx("Baş üstü göstergesi", "Overhead player display"), column);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
-        if (ui::begin_combo(tx("Oyuncu başı göstergesi", "Overhead player display"), shows[v])) {
+        if (ui::begin_combo("##overhead", shows[v])) {
             for (int i = 0; i < 6; ++i) {
                 if (ImGui::Selectable(shows[i], i == v)) {
                     it->second = std::to_string(i);
@@ -205,7 +235,7 @@ void draw_coop(float height)
             ui::end_combo();
         }
     }
-    slider_row("default_boot_master_volume", tx("Açılış ses düzeyi", "Intro volume"), 10);
+    slider_row("default_boot_master_volume", volume, 10, column);
     ui::end_card();
 
     begin_setting("coop_scale", tx("Zorluk (her ek oyuncu için %)", "Difficulty (% per extra player)"), tx("Oyuncu başına düşman ve boss güçlenmesi. Ctrl+tık ile sayı yazabilirsin.", "How much enemies and bosses grow per player. Ctrl+click to type a number."));
@@ -228,12 +258,9 @@ void draw_coop(float height)
             }
         }
     }
-    slider_row("enemy_health_scaling", tx("Düşman canı", "Enemy health"), 300);
-    slider_row("enemy_damage_scaling", tx("Düşman hasarı", "Enemy damage"), 300);
-    slider_row("enemy_posture_scaling", tx("Düşman duruşu", "Enemy posture"), 300);
-    slider_row("boss_health_scaling", tx("Boss canı", "Boss health"), 300);
-    slider_row("boss_damage_scaling", tx("Boss hasarı", "Boss damage"), 300);
-    slider_row("boss_posture_scaling", tx("Boss duruşu", "Boss posture"), 300);
+    for (int i = 0; i < 6; ++i) {
+        slider_row(scaling[i], names[i], 300, column);
+    }
     ui::end_card();
 
     begin_setting("coop_save", tx("Kayıt uzantısı ve modlar", "Save extension and mods"),

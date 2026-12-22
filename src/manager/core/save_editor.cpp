@@ -52,7 +52,10 @@ std::string set_slot_values(std::vector<uint8_t>& bytes, int slot, uint32_t rune
         }
         sum += v;
     }
-    const uint32_t level = sum - k_level_base; // 8 stats >= 1, so sum >= 8; real characters start at 80+
+    if (sum < k_min_stat_sum) {
+        return tx("Statların toplamı en az 80 olmalı (level 1).", "The stats must add up to at least 80 (level 1).");
+    }
+    const uint32_t level = sum - k_level_base;
 
     const Slot& s = slots[slot];
     std::vector<uint8_t> out = bytes;

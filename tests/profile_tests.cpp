@@ -154,16 +154,15 @@ static void test_dll_and_file_mod_of_one_name_stay_apart()
 
 static void test_apply_that_cannot_succeed_changes_nothing()
 {
-    // A DLL mod and a [files] entry of one name share the loader's [disabled] line: one on, one off is impossible.
+    // A DLL mod and a [files] entry of one name: each has its own on / off.
     const fs::path game = fresh_dir(L"profile_rollback");
     touch(game / L"mods" / L"A.dll");
     touch(game / L"mods" / L"S.dll");
     touch(game / L"other" / L"parts" / L"a.dcx");
     touch(game / L"mod_loader_config.ini", "[files]\nS = other\n");
     const Profile p { "p", { { ModKind::Dll, "A", false }, { ModKind::Dll, "S", true }, { ModKind::Files, "S", false } } };
-    const std::string before = slurp(game / L"mod_loader_config.ini");
-    CHECK(!apply_profile(game, p).empty());
-    CHECK(slurp(game / L"mod_loader_config.ini") == before);
+    CHECK(apply_profile(game, p).empty());
+    CHECK(profile_matches(p, scan_mods(game, read_ini(game / L"mod_loader_config.ini"), SessionLog {})));
 
     // A config that cannot be written.
     const fs::path locked = game_with_mods(L"profile_locked");

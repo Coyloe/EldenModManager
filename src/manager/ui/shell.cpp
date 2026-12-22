@@ -82,7 +82,7 @@ float draw_header()
 
     // Brand: emblem (plays the little scene when clicked) and the wordmark, when there is room for it.
     const float mark = 38 * u;
-    const ImVec2 mark_at(o.x + 26 * u, o.y + (H - mark) * 0.5f);
+    const ImVec2 mark_at(o.x + 36 * u, o.y + (H - mark) * 0.5f);
     ImGui::SetCursorScreenPos(mark_at);
     ui::app_mark(mark);
     ImGui::SetCursorScreenPos(mark_at);
@@ -200,7 +200,7 @@ void draw_footer(float height)
     dl->AddRectFilledMultiColor(ImVec2(o.x + W * 0.5f, top), ImVec2(o.x + W, top + 1), ui::with_alpha(ui::col::frame, 0.7f), 0, 0, ui::with_alpha(ui::col::frame, 0.7f));
 
     // Right: the two actions, the lit one last. Widths are fixed so the bar does not jump when the label changes.
-    const float pad = 26 * u, bw_add = 130 * u, bw_launch = 210 * u, bgap = 12 * u;
+    const float pad = 36 * u, bw_add = 130 * u, bw_launch = 210 * u, bgap = 12 * u;
     float right = o.x + W - pad;
     if (g.game_dir) {
         right -= bw_launch;
@@ -211,7 +211,7 @@ void draw_footer(float height)
         ImGui::SetCursorScreenPos(ImVec2(right, y0));
         ui::set_next_button_width(bw_add);
         draw_add_button();
-        right -= 24 * u;
+        right -= bgap;
     }
 
     // Left: whether the game runs, where it lives, and the way to change that.
@@ -229,13 +229,13 @@ void draw_footer(float height)
         x += state_w;
         const char* change = tx("Klasörü değiştir", "Change folder");
         const float cw = ImGui::CalcTextSize(change).x + ImGui::GetStyle().FramePadding.x * 2 + 8 * u;
-        const float path_w = std::max(60 * u, right - x - cw - 16 * u);
+        const float path_w = std::max(60 * u, right - x - cw - bgap);
         ImGui::PushFont(sf);
         ImGui::SetCursorScreenPos(ImVec2(x, top + (height - line) * 0.5f));
         ui::text2_clipped(u8(g.game_dir->native()), path_w);
         ImGui::PopFont();
         if (right - x > cw + 70 * u) {
-            ImGui::SetCursorScreenPos(ImVec2(x + path_w + 16 * u, y0));
+            ImGui::SetCursorScreenPos(ImVec2(x + path_w + bgap, y0));
             ui::set_next_button_width(cw);
             if (ui::button(change)) {
                 choose_game_dir();

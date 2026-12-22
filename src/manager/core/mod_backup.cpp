@@ -26,14 +26,14 @@ std::string make_mod_backup(const fs::path& game_dir, const fs::path& dest_dir, 
         file = dest_dir / (std::wstring(stamp) + L"_" + std::to_wstring(n) + L".zip");
     }
     fs::path tmp = file.parent_path() / (L"~" + file.filename().native()); // tar picks the zip format from the ".zip" ending
-    std::wstring args = L"-a -c -f \"" + tmp.native() + L"\" -C \"" + game_dir.native() + L"\"";
+    std::vector<std::wstring> names;
     if (has_mods) {
-        args += L" mods";
+        names.push_back(L"mods");
     }
     if (has_ini) {
-        args += L" mod_loader_config.ini";
+        names.push_back(L"mod_loader_config.ini");
     }
-    if (!run_tar(args)) {
+    if (!pack_zip(game_dir, names, tmp)) {
         fs::remove(tmp, ec);
         return tx("Yedek oluşturulamadı (disk dolu ya da dosya kilitli olabilir).", "Could not create the backup (the disk may be full or a file locked).");
     }
@@ -74,7 +74,7 @@ std::string restore_mod_backup(const fs::path& game_dir, const fs::path& zip)
     if (!fs::is_regular_file(zip, ec)) {
         return tx("Yedek dosyası bulunamadı.", "Backup file not found.");
     }
-    if (!run_tar(L"-x -f \"" + zip.native() + L"\" -C \"" + game_dir.native() + L"\"")) {
+    if (!extract_archive(zip, game_dir)) {
         return tx("Yedek geri yüklenemedi (dosya kilitli olabilir).", "Could not restore the backup (a file may be locked).");
     }
     return "";

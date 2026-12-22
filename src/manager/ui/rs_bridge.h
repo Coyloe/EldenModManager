@@ -40,7 +40,6 @@ bool emm_button(const char* label);
 bool emm_wrapped_button(const char* label, bool enabled);
 bool emm_danger_button(const char* label);
 bool emm_button_enabled(const char* label, bool enabled);
-bool emm_primary_button(const char* label);
 // A one-line input filling the card's width; true when the user finished editing (left the box or pressed Enter after a change).
 bool emm_input_text_hint(const char* id, const char* hint, char* buffer, int32_t size);
 void emm_text_disabled(const char* text);

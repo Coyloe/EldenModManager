@@ -21,6 +21,11 @@ target_link_libraries(dinput8 PRIVATE loader_util minhook)
 add_executable(selftest tests/selftest.cpp)
 target_link_libraries(selftest PRIVATE loader_util)
 # --- Manager ---
+# zstd (third_party\zstd, BSD): regulation.bin is compressed with it.
+file(GLOB ZSTD_SRC third_party/zstd/common/*.c third_party/zstd/compress/*.c third_party/zstd/decompress/*.c)
+add_library(zstd STATIC ${ZSTD_SRC})
+target_include_directories(zstd PUBLIC third_party/zstd)
+target_compile_definitions(zstd PRIVATE ZSTD_DISABLE_ASM) # the only assembly file is in GNU syntax
 # The Nexus edition never goes online: no update checks and no downloads, pages open in the browser.
 option(EMM_OFFLINE "Build the Nexus edition" OFF)
 if(EMM_OFFLINE)
@@ -29,12 +34,13 @@ else()
     set(UPDATE_VIEWS src/manager/ui/updates_view.cpp src/manager/ui/self_update_view.cpp src/manager/ui/coop_update_view.cpp)
 endif()
 add_library(manager_core STATIC src/manager/core/game.cpp src/manager/core/mods.cpp src/manager/core/config.cpp src/manager/core/library.cpp src/manager/core/profiles.cpp
-    src/manager/core/conflicts.cpp src/manager/core/install.cpp src/manager/core/mod_config.cpp
+    src/manager/core/conflicts.cpp src/manager/core/install.cpp src/manager/core/archive.cpp src/manager/core/mod_config.cpp
     src/manager/core/external.cpp src/manager/core/eac.cpp src/manager/core/save_format.cpp src/manager/core/save_manager.cpp
     src/manager/core/save_editor.cpp src/manager/core/preview.cpp
-    src/manager/core/updates.cpp src/manager/core/mod_backup.cpp src/manager/core/coop.cpp src/manager/core/coop_update.cpp src/manager/core/coop_share.cpp src/manager/core/restore_point.cpp src/manager/core/souls_archive.cpp src/manager/core/flver.cpp)
+    src/manager/core/updates.cpp src/manager/core/mod_backup.cpp src/manager/core/coop.cpp src/manager/core/coop_update.cpp src/manager/core/coop_share.cpp src/manager/core/restore_point.cpp src/manager/core/souls_archive.cpp src/manager/core/flver.cpp
+    src/manager/core/regulation.cpp src/manager/core/regulation_merge.cpp src/manager/core/merged_mod.cpp)
 target_include_directories(manager_core PUBLIC src)
-target_link_libraries(manager_core PUBLIC loader_util version bcrypt windowscodecs ole32 shell32)
+target_link_libraries(manager_core PUBLIC loader_util zstd version bcrypt windowscodecs ole32 shell32)
 if(EMM_OFFLINE)
     target_compile_definitions(manager_core PUBLIC EMM_OFFLINE)
 else()
@@ -47,7 +53,8 @@ target_include_directories(setup_core PUBLIC src)
 target_link_libraries(setup_core PUBLIC ole32 shell32 uuid advapi32)
 
 add_executable(manager_tests tests/manager_tests.cpp tests/setup_tests.cpp tests/external_tests.cpp tests/conflict_tests.cpp tests/install_tests.cpp tests/model_tests.cpp tests/preview_tests.cpp tests/crash_tests.cpp tests/eac_tests.cpp tests/save_tests.cpp
-    tests/save_manager_tests.cpp tests/save_editor_tests.cpp tests/library_tests.cpp tests/profile_tests.cpp tests/update_tests.cpp tests/integrity_tests.cpp tests/mod_config_tests.cpp tests/mod_backup_tests.cpp tests/coop_tests.cpp tests/extras_tests.cpp)
+    tests/save_manager_tests.cpp tests/save_editor_tests.cpp tests/library_tests.cpp tests/profile_tests.cpp tests/update_tests.cpp tests/integrity_tests.cpp tests/mod_config_tests.cpp tests/mod_backup_tests.cpp tests/coop_tests.cpp tests/extras_tests.cpp
+    tests/regulation_tests.cpp)
 target_link_libraries(manager_tests PRIVATE manager_core setup_core)
 add_dependencies(manager_tests dinput8) # tests read the freshly built loader's version
 
@@ -114,7 +121,7 @@ add_custom_command(OUTPUT ${INTEGRITY_H}
     DEPENDS dinput8 eac_off_stub ${CMAKE_SOURCE_DIR}/tools/make_integrity.cmake)
 
 add_executable(EldenModManager WIN32 ${INTEGRITY_H} src/manager/ui/main.cpp src/manager/ui/host.cpp src/manager/ui/app.cpp src/manager/ui/shell.cpp src/manager/ui/theme.cpp src/manager/ui/theme_frames.cpp src/manager/ui/text_widgets.cpp src/manager/ui/fonts.cpp src/manager/ui/mod_view.cpp src/manager/ui/mod_list.cpp src/manager/ui/mod_dialogs.cpp src/manager/ui/mod_scan.cpp src/manager/ui/config_view.cpp
-    src/manager/ui/actions.cpp src/manager/ui/external_view.cpp src/manager/ui/eac_view.cpp src/manager/ui/saves_view.cpp src/manager/ui/save_editor_view.cpp src/manager/ui/preview_view.cpp src/manager/ui/model_view.cpp src/manager/ui/model_gpu.cpp src/manager/ui/items_view.cpp src/manager/ui/easter_egg.cpp src/manager/ui/crash_hunt.cpp src/manager/ui/guide.cpp src/manager/ui/mod_backup_view.cpp src/manager/ui/coop_view.cpp src/manager/ui/coop_share_view.cpp src/manager/ui/extras_view.cpp ${UPDATE_VIEWS} src/manager/ui/unroll.cpp src/manager/ui/settings_view.cpp src/manager/ui/rs_bridge.cpp src/manager/ui/settings_profiles.cpp src/manager/ui/manager.rc)
+    src/manager/ui/actions.cpp src/manager/ui/external_view.cpp src/manager/ui/eac_view.cpp src/manager/ui/saves_view.cpp src/manager/ui/save_editor_view.cpp src/manager/ui/preview_view.cpp src/manager/ui/model_view.cpp src/manager/ui/model_gpu.cpp src/manager/ui/items_view.cpp src/manager/ui/easter_egg.cpp src/manager/ui/crash_hunt.cpp src/manager/ui/guide.cpp src/manager/ui/mod_backup_view.cpp src/manager/ui/coop_view.cpp src/manager/ui/coop_share_view.cpp src/manager/ui/extras_view.cpp src/manager/ui/merge_view.cpp ${UPDATE_VIEWS} src/manager/ui/unroll.cpp src/manager/ui/settings_view.cpp src/manager/ui/rs_bridge.cpp src/manager/ui/settings_profiles.cpp src/manager/ui/manager.rc)
 # Screens written in Rust (ui_rs\): a static library with no crates of its own, drawn through src/manager/ui/rs_bridge.cpp.
 find_program(CARGO cargo HINTS "$ENV{USERPROFILE}/.cargo/bin" REQUIRED)
 file(GLOB_RECURSE UI_RS_SRC ${CMAKE_SOURCE_DIR}/ui_rs/src/*.rs)

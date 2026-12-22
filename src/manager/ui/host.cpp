@@ -37,13 +37,16 @@ static ID3D11DeviceContext* g_context;
 static IDXGISwapChain* g_swapchain;
 static ID3D11RenderTargetView* g_rtv;
 static UINT g_resize_w, g_resize_h;
+static bool g_lost; // the graphics driver was reset or updated: everything on the old device is dead
 
 static void create_rtv()
 {
     ID3D11Texture2D* back = nullptr;
-    g_swapchain->GetBuffer(0, IID_PPV_ARGS(&back));
-    g_device->CreateRenderTargetView(back, nullptr, &g_rtv);
-    back->Release();
+    if (SUCCEEDED(g_swapchain->GetBuffer(0, IID_PPV_ARGS(&back)))) {
+        g_device->CreateRenderTargetView(back, nullptr, &g_rtv);
+        back->Release();
+    }
+    g_lost = g_lost || !g_rtv;
 }
 
 static void release_rtv()
@@ -89,9 +92,36 @@ static bool create_device(HWND hwnd)
 static void destroy_device()
 {
     release_rtv();
+    if (g_context) { // the window takes a new swap chain only once the old one is really gone
+        g_context->ClearState();
+        g_context->Flush();
+    }
     if (g_swapchain) g_swapchain->Release();
     if (g_context) g_context->Release();
     if (g_device) g_device->Release();
+    g_swapchain = nullptr;
+    g_context = nullptr;
+    g_device = nullptr;
+}
+
+// A new device after the old one was lost; false while the driver is still coming back.
+static bool replace_device(HWND hwnd)
+{
+    if (g_device) {
+        if (g_app->device_lost) {
+            g_app->device_lost();
+        }
+        ImGui_ImplDX11_Shutdown();
+        destroy_device();
+    }
+    g_lost = false;
+    if (!create_device(hwnd) || g_lost) {
+        destroy_device();
+        g_lost = true;
+        return false;
+    }
+    ImGui_ImplDX11_Init(g_device, g_context);
+    return true;
 }
 
 static bool g_sizing; // inside Windows' modal move/size loop, which blocks run_host's loop
@@ -147,7 +177,12 @@ static void render_frame(HWND hwnd)
         return;
     }
     in_frame = true;
-    if (g_text_scale != g_applied_text_scale) {
+    if (g_lost && !replace_device(hwnd)) {
+        Sleep(250);
+        in_frame = false;
+        return;
+    }
+    if (g_text_scale != g_applied_text_scale || ui::fonts_outdated()) {
         apply_text_scale(hwnd);
     }
     if (g_resize_w) {
@@ -155,6 +190,10 @@ static void render_frame(HWND hwnd)
         g_swapchain->ResizeBuffers(0, g_resize_w, g_resize_h, DXGI_FORMAT_UNKNOWN, 0);
         g_resize_w = g_resize_h = 0;
         create_rtv();
+        if (g_lost) {
+            in_frame = false;
+            return;
+        }
     }
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
@@ -166,7 +205,8 @@ static void render_frame(HWND hwnd)
     g_context->OMSetRenderTargets(1, &g_rtv, nullptr);
     g_context->ClearRenderTargetView(g_rtv, black);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-    g_swapchain->Present(1, 0); // vsync: no busy loop
+    const HRESULT shown = g_swapchain->Present(1, 0); // vsync: no busy loop
+    g_lost = shown == DXGI_ERROR_DEVICE_REMOVED || shown == DXGI_ERROR_DEVICE_RESET;
     in_frame = false;
 }
 
@@ -194,8 +234,8 @@ NOTIFYICONDATAW tray_data(HWND hwnd)
 void tray_menu(HWND hwnd)
 {
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, k_tray_open, L"A\u00e7");
-    AppendMenuW(menu, MF_STRING, k_tray_exit, L"\u00c7\u0131k\u0131\u015f");
+    AppendMenuW(menu, MF_STRING, k_tray_open, tx(L"A\u00e7", L"Open"));
+    AppendMenuW(menu, MF_STRING, k_tray_exit, tx(L"\u00c7\u0131k\u0131\u015f", L"Exit"));
     POINT pt;
     GetCursorPos(&pt);
     SetForegroundWindow(hwnd); // else the menu does not close when clicking elsewhere
@@ -404,6 +444,11 @@ int run_host(HINSTANCE inst, const HostApp& app)
             continue;
         }
         if (IsIconic(hwnd)) {
+            static ULONGLONG next;
+            if (app.background && GetTickCount64() >= next) {
+                app.background();
+                next = GetTickCount64() + 1000;
+            }
             Sleep(50);
             continue;
         }
@@ -414,7 +459,9 @@ int run_host(HINSTANCE inst, const HostApp& app)
     if (app.shutdown) {
         app.shutdown();
     }
-    ImGui_ImplDX11_Shutdown();
+    if (g_device) {
+        ImGui_ImplDX11_Shutdown();
+    }
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
     destroy_device();

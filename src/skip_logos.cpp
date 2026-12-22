@@ -24,13 +24,17 @@ static Image game_image()
     return { (uintptr_t)base, nt->OptionalHeader.SizeOfImage };
 }
 
-// Tries once. The step list lives in plain read-write memory of the exe, so only those regions are looked at.
-static bool skip_logo_step(uintptr_t name)
+// Tries once. The step list is in memory the game writes while it starts, so any writable page of the exe will do:
+// plain read-write is not a given, the game's own protection can leave pages executable or copy-on-write.
+// With report set nothing is changed: every place in readable memory that holds the name is logged instead.
+static bool skip_logo_step(uintptr_t name, bool report = false)
 {
+    constexpr DWORD k_writable = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    constexpr DWORD k_readable = k_writable | PAGE_READONLY | PAGE_EXECUTE_READ;
     const Image img = game_image();
     MEMORY_BASIC_INFORMATION mbi;
     for (uintptr_t at = img.base; img.has(at) && VirtualQuery((void*)at, &mbi, sizeof(mbi)); at = (uintptr_t)mbi.BaseAddress + mbi.RegionSize) {
-        if (mbi.State != MEM_COMMIT || mbi.Protect != PAGE_READWRITE) {
+        if (mbi.State != MEM_COMMIT || (mbi.Protect & PAGE_GUARD) || !(mbi.Protect & (report ? k_readable : k_writable))) {
             continue;
         }
         auto* first = (uintptr_t*)(((uintptr_t)mbi.BaseAddress + 7) & ~uintptr_t(7));
@@ -38,7 +42,10 @@ static bool skip_logo_step(uintptr_t name)
         for (auto* hit = find_pointer_slot(first, last - first, name); hit; hit = find_pointer_slot(hit + 1, last - (hit + 1), name)) {
             // Something that merely holds the name's address has no function pointers around it.
             const bool is_step = hit > first && hit + 1 < last && img.has(hit[-1]) && img.has(hit[1]);
-            if (is_step) {
+            if (report) {
+                log_line("skip_logos: name held at exe+0x%llx, page protection 0x%lx, step shape %s",
+                         (unsigned long long)((uintptr_t)hit - img.base), mbi.Protect, is_step ? "yes" : "no");
+            } else if (is_step) {
                 hit[-1] = hit[1];
                 return true;
             }
@@ -62,6 +69,7 @@ static void wait_and_skip()
         }
     }
     log_line(LOG_HOOKFAIL "\tskip_logos\tstep list not found");
+    skip_logo_step((uintptr_t)name, true);
 }
 
 // The game's window class has a white background, which flashes for a moment before the first frame. Black does not.

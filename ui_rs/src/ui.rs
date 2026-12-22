@@ -76,11 +76,6 @@ pub fn button_enabled(label: &CStr, enabled: bool) -> bool {
     unsafe { ffi::emm_button_enabled(p(label), enabled) }
 }
 
-/// The solid gold button.
-pub fn primary_button(label: &CStr) -> bool {
-    unsafe { ffi::emm_primary_button(p(label)) }
-}
-
 /// A one-line input filling the card; `buffer` holds the text (zero ended). True when the user finished editing.
 pub fn input_hint(id: &CStr, hint: &CStr, buffer: &mut [u8]) -> bool {
     unsafe { ffi::emm_input_text_hint(p(id), p(hint), buffer.as_mut_ptr().cast(), buffer.len() as i32) }

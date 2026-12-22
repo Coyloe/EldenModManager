@@ -1,4 +1,5 @@
 // "Modlarım", left side: search box, the list (favorites, folders, the rest) and its right-click menus.
+#define IMGUI_DEFINE_MATH_OPERATORS
 #include "lang.h"
 #include "app_state.h"
 #include "mod_dialogs.h"
@@ -168,7 +169,7 @@ void mod_menu(const mgr::ModEntry& m)
     if (ImGui::MenuItem(tx("Yeniden adlandır…", "Rename…"), nullptr, false, !g.running)) {
         ask(Ask::RenameMod, m);
     }
-    if (ImGui::MenuItem(tx("Sil…", "Delete…"), nullptr, false, !g.running)) {
+    if (ImGui::MenuItem(tx("Kaldır…", "Remove…"), nullptr, false, !g.running)) {
         ask(Ask::DeleteMod, m);
     }
     if (m.kind == mgr::ModKind::Files && (g_coop ? g.coop_conflict_count : g.conflict_count).count(m.name)) {
@@ -235,7 +236,7 @@ void mod_row(const mgr::ModEntry& m, const char* section, float indent)
     center(ImGui::GetFrameHeight() * 0.82f);
     if (ui::toggle("on", m.enabled, !g.running)) {
         const auto set = g_coop ? mgr::set_coop_enabled : mgr::set_enabled;
-        g_after = [m, set] { after_change(set(*g.game_dir, m, !m.enabled), tx("Aç/Kapat", "On/Off")); };
+        g_after = [m, set] { after_change(set(*g.game_dir, m, !m.enabled), tx("Açma/kapatma", "Switching on/off")); };
     }
 
     ImGui::TableSetColumnIndex(1);
@@ -249,7 +250,7 @@ void mod_row(const mgr::ModEntry& m, const char* section, float indent)
     if (glide_here) {
         g_ghost.to_text_x = name_at.x;
     }
-    ui::text_clipped(m.name, name_w); // long names end in "…" inside the column; the full name on hover
+    ui::text_clipped(shown_name(m), name_w); // long names end in "…" inside the column; the full name on hover
     ImGui::SetCursorPos(ImVec2(x, ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y * 0.7f));
     ImGui::PushFont(ui::small_font());
     ui::text2_clipped(subtitle(m), name_w);
@@ -338,9 +339,7 @@ bool header_row(const std::string& name, size_t count, const float* open)
     ImGui::TablePushBackgroundChannel();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (open) {
-        const float a = *open * IM_PI * 0.5f, r = 5 * u; // points right when closed, down when open
-        auto at = [&](float angle) { return ImVec2(icon.x + std::cos(a + angle) * r, icon.y + std::sin(a + angle) * r); };
-        dl->AddTriangleFilled(at(0), at(IM_PI * 2 / 3), at(-IM_PI * 2 / 3), ui::col::text2);
+        ui::chevron(dl, icon, 5 * u, *open * IM_PI * 0.5f, ui::col::text2); // points right when closed, down when open
     } else {
         star(dl, icon, 8 * u, true);
     }
@@ -382,7 +381,7 @@ void folder_section(const std::string& folder, const std::vector<const mgr::ModE
         if (ImGui::MenuItem(tx("Yeniden adlandır…", "Rename…"))) {
             ask(Ask::RenameFolder, {}, folder);
         }
-        if (ImGui::MenuItem(tx("Klasörü sil", "Delete folder"))) {
+        if (ImGui::MenuItem(tx("Klasörü sil…", "Delete folder…"))) {
             ask(Ask::DeleteFolder, {}, folder);
         }
         ui::end_popup();
@@ -451,10 +450,13 @@ void draw_rows()
 void draw_table()
 {
     const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_PadOuterX;
-    if (!ImGui::BeginTable("mods", 4, flags)) {
+    ImGuiStorage* const storage = ImGui::GetStateStorage();
+    const ImGuiID scroll_key = ImGui::GetID("mods");
+    if (!ImGui::BeginTable("mods", 4, flags, ImVec2(list_width("mods"), 0))) {
         return;
     }
     const float toggle_w = ImGui::GetFrameHeight() * 0.82f * 1.65f;
+    note_scroll(storage, scroll_key);
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, toggle_w);
     ImGui::TableSetupColumn("Mod", ImGuiTableColumnFlags_WidthStretch);
@@ -484,19 +486,52 @@ std::wstring fold(const std::string& s)
     return w;
 }
 
-float draw_search_box(char* query, size_t size, float width)
+// A magnifier on the left, a clear mark on the right, and a gold line growing along the foot while typing.
+SearchBox draw_search_box(char* query, size_t size, float width, const char* hint)
 {
     const float u = ImGui::GetFontSize() / 17.0f;
     const float h = std::floor(36 * u);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14 * u, (h - ImGui::GetFontSize()) * 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(38 * u, (h - ImGui::GetFontSize()) * 0.5f));
     ImGui::SetNextItemWidth(width);
     if (want_search_focus) {
         want_search_focus = false;
         ImGui::SetKeyboardFocusHere();
     }
-    ImGui::InputTextWithHint("##mod_search", tx("Mod ara…", "Search mods…"), query, size);
+    bool changed = ImGui::InputTextWithHint("##search", hint ? hint : tx("Mod ara…", "Search mods…"), query, size);
     ImGui::PopStyleVar();
-    return h + ImGui::GetStyle().ItemSpacing.y;
+    const bool typing = ImGui::IsItemActive();
+    const ImVec2 f0 = ImGui::GetItemRectMin(), f1 = ImGui::GetItemRectMax();
+    const ImGuiID id = ImGui::GetItemID();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float lit = ui::ease(id + 31, typing ? 1.0f : 0.0f, 16.0f, false);
+    const ImVec2 mc(f0.x + 19 * u, (f0.y + f1.y) * 0.5f - 1.5f * u);
+    const ImU32 mcol = ui::mix(ui::col::text2, ui::col::accent_hot, lit);
+    dl->AddCircle(mc, 5.2f * u, mcol, 20, std::fmax(1.4f, 1.5f * u));
+    dl->AddLine(mc + ImVec2(3.8f, 3.8f) * u, mc + ImVec2(8.4f, 8.4f) * u, mcol, std::fmax(1.5f, 1.7f * u));
+    if (lit > 0.01f) {
+        const float cx = (f0.x + f1.x) * 0.5f, half = (f1.x - f0.x) * 0.5f * lit;
+        const ImU32 gold = ui::with_alpha(ui::col::accent, 0.9f * lit);
+        dl->AddRectFilledMultiColor(ImVec2(cx - half, f1.y - 2), ImVec2(cx, f1.y), 0, gold, gold, 0);
+        dl->AddRectFilledMultiColor(ImVec2(cx, f1.y - 2), ImVec2(cx + half, f1.y), gold, 0, 0, gold);
+    }
+    if (query[0]) {
+        const ImVec2 xc(f1.x - 18 * u, (f0.y + f1.y) * 0.5f);
+        const bool over = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(xc - ImVec2(12, 12) * u, xc + ImVec2(12, 12) * u);
+        const ImU32 xcol = ui::mix(ui::col::text2, ui::col::accent_hot, ui::ease(id + 32, over ? 1.0f : 0.0f, 22.0f, false));
+        dl->AddLine(xc - ImVec2(4, 4) * u, xc + ImVec2(4, 4) * u, xcol, std::fmax(1.4f, 1.5f * u));
+        dl->AddLine(xc + ImVec2(-4, 4) * u, xc + ImVec2(4, -4) * u, xcol, std::fmax(1.4f, 1.5f * u));
+        if (over) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                query[0] = 0;
+                changed = true;
+                if (ImGuiInputTextState* st = ImGui::GetInputTextState(id)) { // the click also opens the field, with the old text
+                    st->ReloadUserBufAndMoveToEnd();
+                }
+            }
+        }
+    }
+    return { h + ImGui::GetStyle().ItemSpacing.y, changed, typing };
 }
 
 void draw_mod_list(float width, float height, bool coop)
@@ -505,13 +540,12 @@ void draw_mod_list(float width, float height, bool coop)
     const float u = ImGui::GetFontSize() / 17.0f;
     ImGui::BeginGroup();
     if (!g.mods.empty()) {
-        height -= draw_search_box(g_query, sizeof(g_query), width);
+        height -= draw_search_box(g_query, sizeof(g_query), width).height;
     }
     ui::begin_card("list", ImVec2(width, height));
     if (g.mods.empty()) {
-        ImGui::SetCursorPosY(height * 0.38f);
-        ImGui::TextUnformatted(tx("Henüz mod yok", "No mods yet"));
-        ui::text2(tx("Mod eklemek için .dll, .exe, .zip, .7z, .rar veya klasörü pencereye sürükle ya da \"Mod ekle\"ye bas.", "To add a mod, drag a .dll, .exe, .zip, .7z, .rar or folder onto the window, or press \"Add mod\"."));
+        draw_empty_state(tx("Henüz mod yok", "No mods yet"),
+            tx("Mod eklemek için .dll, .exe, .zip, .7z, .rar veya klasörü pencereye sürükle ya da \"Mod ekle\"ye bas.", "To add a mod, drag a .dll, .exe, .zip, .7z, .rar or folder onto the window, or press \"Add mod\"."), {}, false);
     } else {
         draw_table();
     }

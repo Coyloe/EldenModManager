@@ -65,15 +65,18 @@ void draw_config_editor()
         return;
     }
     ui::title(u8(g_editor.file.filename().native()));
+    ImGui::PushTextWrapPos(0);
     ui::text2(tx("Modun kendi ayar dosyası. İlk kaydedişte eski hali .bak olarak saklanır; değişiklik oyunu yeniden açınca geçerli olur.",
         "The mod's own settings file. The first save keeps the old one as .bak; changes apply when the game starts again."));
-    const float footer = ImGui::GetFrameHeightWithSpacing() + (g_editor.error.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing());
+    ImGui::PopTextWrapPos();
+    const float footer = ImGui::GetFrameHeightWithSpacing() + (g_editor.error.empty() ? 0.0f : ImGui::CalcTextSize(g_editor.error.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x).y + ImGui::GetStyle().ItemSpacing.y);
     ImGui::InputTextMultiline("##config", g_editor.text.data(), g_editor.text.size(), ImVec2(-FLT_MIN, -footer), ImGuiInputTextFlags_AllowTabInput);
     if (!g_editor.error.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::red));
-        ImGui::TextUnformatted(g_editor.error.c_str());
+        ImGui::TextWrapped("%s", g_editor.error.c_str());
         ImGui::PopStyleColor();
     }
+    ImGui::AlignTextToFramePadding(); // the note after the buttons sits on their centre line
     if (ui::primary_button(tx("Kaydet", "Save"), !g.running)) {
         g_editor.error = mgr::write_config_text(g_editor.file, g_editor.text.data());
         if (g_editor.error.empty()) {
@@ -81,7 +84,7 @@ void draw_config_editor()
         }
     }
     ImGui::SameLine();
-    if (ui::button(tx("Vazgeç", "Cancel"))) {
+    if (ui::button(tx("Vazgeç", "Cancel")) || (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::GetIO().WantTextInput)) { // while typing, Escape only leaves the text
         ImGui::CloseCurrentPopup();
     }
     if (g.running) {

@@ -177,19 +177,24 @@ bool save_sources(const fs::path& file, const Sources& s)
 {
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
-    fs::path tmp = file;
-    tmp += L".tmp";
-    {
-        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
-        for (const auto& [k, v] : s) {
-            o << k << '\t' << v.repo << '\t' << v.known << '\t' << v.latest << '\t' << v.checked << '\n';
-        }
-        if (!o) {
-            return false;
-        }
+    std::ostringstream o;
+    for (const auto& [k, v] : s) {
+        o << k << '\t' << v.repo << '\t' << v.known << '\t' << v.latest << '\t' << v.checked << '\n';
     }
-    fs::rename(tmp, file, ec);
-    return !ec;
+    return write_text(file, o.str());
+}
+
+void rename_source(Sources& s, ModKind kind, const std::string& old_name, const std::string& new_name)
+{
+    const std::string from = source_key(kind, old_name), to = source_key(kind, new_name);
+    if (from == to) {
+        return;
+    }
+    s.erase(to); // left over from an earlier mod with that name
+    if (auto link = s.extract(from)) {
+        link.key() = to;
+        s.insert(std::move(link));
+    }
 }
 
 #ifndef EMM_OFFLINE

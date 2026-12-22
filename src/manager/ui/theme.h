@@ -3,6 +3,7 @@
 // one bright tarnished gold for the active entry. Green / red / orange only for state.
 // One colour, one job: accent (gold) = active and selected, green = loaded and healthy, red = failure, orange = warning.
 #include <imgui.h>
+#include <initializer_list>
 #include <string>
 
 namespace ui {
@@ -18,6 +19,7 @@ inline constexpr ImU32 control = IM_COL32(0x1F, 0x1D, 0x18, 255);     // separat
 inline constexpr ImU32 control_hot = IM_COL32(0x2B, 0x28, 0x21, 255);
 inline constexpr ImU32 control_press = IM_COL32(0x39, 0x35, 0x2B, 255);
 inline constexpr ImU32 lead = IM_COL32(0x1F, 0x1D, 0x18, 255);
+inline constexpr ImU32 field = IM_COL32(0x07, 0x07, 0x06, 255);       // inside of inputs, lists and sliders: darker than the panel
 inline constexpr ImU32 frame = IM_COL32(0x7E, 0x75, 0x58, 255);       // the thin gold-grey line around panels
 inline constexpr ImU32 text = IM_COL32(0xDC, 0xD5, 0xC1, 255);        // pale gold
 inline constexpr ImU32 text2 = IM_COL32(0x8E, 0x88, 0x75, 255);
@@ -43,21 +45,45 @@ ImU32 tone_color(Tone t);
 
 void apply_theme(float scale);
 void load_fonts(float scale); // body (default), title, value, small
+// Letters of names from outside (mods, characters) the fonts do not hold yet, Japanese for one: noted here, loaded by
+// the host before the next frame.
+void need_glyphs(const std::string& utf8);
+bool fonts_outdated();
 ImFont* title_font(); // Segoe UI Semibold 20px (mod names, card titles)
 ImFont* value_font(); // status pane values: Segoe UI Semibold 20px
 ImFont* small_font();
 ImFont* brand_font(); // sidebar brand: embedded Cinzel 24px
 ImFont* page_font();  // page titles: the display serif, large
 void set_next_button_width(float w); // the next button fills w instead of fitting its label
+// Every popup, modal and tooltip gets the panel frame by itself (apply_theme hooks it). frame_window draws it at once on
+// the current popup, for the lists that unroll and keep a copy of themselves.
+void frame_window();
+// In a popup or tooltip with no wrap set: wraps at the dialog width. True when pushed (then call PopTextWrapPos).
+bool push_dialog_wrap();
+void tooltip(const char* text);      // wrapped tooltip
+void item_tooltip(const char* text); // the same, when the last item is hovered
 
 bool primary_button(const char* label, bool enabled = true);   // solid amber
 bool button(const char* label, bool enabled = true);           // quiet surface with a hairline
+bool cancel_button(const char* label);                         // in a dialog: a quiet button that Escape presses too
+ImVec2 dialog_padding();                                       // the inner margin of every dialog, at the text size in use
+bool arrow_button(const char* id, bool up, bool enabled = true); // square button with an up or down arrow
 bool danger_button(const char* label, bool enabled = true);    // quiet surface, red text
 bool toggle(const char* id, bool on, bool enabled = true);     // switch, emerald when on; true when clicked
 void pill(const char* text, Tone tone, bool centered = false); // tinted capsule; centered: in the table column
+float pill_width(const char* text);
 void dot(Tone tone);                                           // small status dot, on the current line
+void bullet_text(const char* text);                            // a quiet diamond and a wrapped line
+void chevron(ImDrawList* dl, ImVec2 c, float r, float angle, ImU32 color); // thin arrow: 0 points right, pi / 2 down
+bool section_header(const char* id, const char* label, bool default_open = false); // small grey heading that opens; true: open
+void row_label(const char* text, float column);                // label left of a control, which then starts column px further
+float label_column(std::initializer_list<const char*> labels); // wide enough for the longest of them
+bool slider_int(const char* id, int* v, int lo, int hi, float width); // Ctrl+click types any value
+void progress_bar(float done);                                 // 0..1, across the panel
 // Tabs with a sliding amber underline; badges[i] > 0 draws a count capsule after label i.
 bool segmented(const char* id, int* current, const char* const* labels, int count, const int* badges = nullptr);
+float segmented_height();
+float beside_tabs_y();                                         // how much lower a button starts so its text is level with the tabs'
 void table_headers(unsigned centered = 0);                     // non-interactive header row; bit i set: column i centred
 void text2_centered(const char* text);                         // secondary text centred in the table column
 void row_hover(bool selected = false);                         // after a row's Selectable: faint tint while hovered; selected: gold edge

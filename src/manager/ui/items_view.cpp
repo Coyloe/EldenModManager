@@ -171,11 +171,12 @@ void send_request(const Item& it, int qty)
 // Why giving is off right now, "" when it can go.
 std::string blocker()
 {
-    if (g.loader != mgr::LoaderState::Installed) {
-        return tx("Mod loader kurulu değil ya da eski: önce loader'ı kur.", "The mod loader is missing or old: install the loader first.");
-    }
+    // EAC first: turning it on also puts the loader away, which would read as "missing" below.
     if (g.eac.state != mgr::EacState::Off) {
         return tx("Easy Anti-Cheat açık: loader oyunda çalışmaz. Önce EAC'yi kapat.", "Easy Anti-Cheat is on: the loader does not run in the game. Turn EAC off first.");
+    }
+    if (g.loader != mgr::LoaderState::Installed) {
+        return tx("Mod loader kurulu değil ya da eski: önce loader'ı kur.", "The mod loader is missing or old: install the loader first.");
     }
     if (!g.running) {
         return tx("Oyun açık değil. Oyunu Başlat ile aç ve bir karakterle oyuna gir.", "The game is not running. Start it with Start Game and load a character.");
@@ -208,17 +209,6 @@ const Item* item_for_model(const fs::path& file)
 ImU32 with_alpha(ImU32 c, int a)
 {
     return (c & 0x00FFFFFF) | ((ImU32)a << 24);
-}
-
-ImU32 kind_color(char k)
-{
-    switch (k) {
-    case 'W': return ui::col::red;
-    case 'A': return ui::col::info;
-    case 'T': return ui::col::green;
-    case 'S': return ui::col::orange;
-    default: return ui::col::accent;
-    }
 }
 
 // A value that starts at 0 the first time a key is seen and eases up to 1: something that has just appeared fades in.
@@ -275,7 +265,7 @@ void kind_icon(ImDrawList* dl, ImVec2 c, float s, char kind, ImU32 col, float th
 void medallion(ImDrawList* dl, ImVec2 c, float R, char kind, float pop, float alpha)
 {
     const float u = ImGui::GetFontSize() / 17.0f;
-    const ImU32 kc = kind_color(kind);
+    const ImU32 kc = ui::col::accent;
     const float t = ui::animations ? (float)ImGui::GetTime() : 0.0f;
     const float r = R * pop;
     for (int i = 0; i < 48; ++i) {
@@ -312,7 +302,7 @@ void rule(float width, float u)
 
 // Wrapped text with a little air between the lines (the face's own line height is tight). Draws at the cursor and
 // moves past it; with draw = false it only measures. Returns the height.
-float paragraph(const char* text, float width, ImU32 color, float leading, bool draw = true)
+float paragraph(const char* text, float width, ImU32 color, float leading, bool draw = true, bool centred = false)
 {
     ImFont* f = ImGui::GetFont();
     const float fs = ImGui::GetFontSize(), scale = fs / f->FontSize;
@@ -328,7 +318,8 @@ float paragraph(const char* text, float width, ImU32 color, float leading, bool 
             --t;
         }
         if (draw) {
-            dl->AddText(f, fs, ImVec2(p.x, y), color, s, t);
+            const float in = centred ? std::floor((width - f->CalcTextSizeA(fs, FLT_MAX, 0, s, t).x) * 0.5f) : 0.0f;
+            dl->AddText(f, fs, ImVec2(p.x + in, y), color, s, t);
         }
         y += fs + leading;
         for (s = e; s < end && *s == ' ';) {
@@ -352,7 +343,7 @@ void status_line(ImU32 color, const std::string& text, float u)
     ui::diamond(dl, ImVec2(p.x + 5 * u, p.y + ImGui::GetFontSize() * 0.55f), 3.4f * u, ui::with_alpha(color, a));
     ImGui::SetCursorScreenPos(ImVec2(p.x + 18 * u, p.y));
     const bool tinted = color == ui::col::green || color == ui::col::orange;
-    paragraph(text.c_str(), w - 18 * u, ui::with_alpha(tinted ? color : ui::col::text, a), 5 * u);
+    paragraph(text.c_str(), w - 18 * u, ui::with_alpha(tinted ? color : ui::col::text, a), 0);
 }
 
 // "- 12 +": one cut-corner box. Hold a side to repeat; the wheel works over the number. The number rolls to its
@@ -450,11 +441,10 @@ bool qty_chip(const char* label, bool active, float u)
     return clicked;
 }
 
-// The category row of the list: a title and its count each, and a gold line under the open one that glides to the next
-// on a spring. Returns true when another was picked.
+// The category row of the list: tabs as ui::segmented draws them, but as wide as their words, each with its count. Returns true when another was picked.
 bool category_bar(float u)
 {
-    const float fh = ImGui::GetFrameHeight();
+    const float h = ui::segmented_height(), bar = std::fmax(2.0f, std::floor(ImGui::GetFontSize() * 0.18f));
     const float avail = ImGui::GetContentRegionAvail().x;
     ImFont* sf = ui::small_font();
     const float gap = 20 * u, cgap = 6 * u;
@@ -472,12 +462,13 @@ bool category_bar(float u)
     const ImGuiID id = ImGui::GetID("##cats");
     bool changed = false;
     float x = p0.x, ux = p0.x, uw = 0;
-    const float ty = p0.y + (fh - ImGui::GetFontSize()) * 0.5f;
+    const float ty = std::floor(p0.y + (h - bar - ImGui::GetFontSize()) * 0.5f);
+    dl->AddLine(ImVec2(p0.x, p0.y + h - 0.5f), ImVec2(p0.x + avail, p0.y + h - 0.5f), ui::col::control); // the tab rail
     for (int c = 0; c < 6; ++c) {
         const float w = lw[c] + (counts ? cgap + cw[c] : 0);
         ImGui::SetCursorScreenPos(ImVec2(x - 6 * u, p0.y));
         ImGui::PushID(c);
-        const bool clicked = ImGui::InvisibleButton("cat", ImVec2(w + 12 * u, fh));
+        const bool clicked = ImGui::InvisibleButton("cat", ImVec2(w + 12 * u, h));
         const bool hot = ImGui::IsItemHovered();
         const ImGuiID hid = ImGui::GetItemID();
         ImGui::PopID();
@@ -485,15 +476,15 @@ bool category_bar(float u)
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         }
         const bool active = g_filter == c;
-        const float lit = std::fmax(ui::ease(hid + 1, active ? 1.0f : 0.0f, 16.0f), ui::ease(hid + 2, hot ? 1.0f : 0.0f, 22.0f, false));
-        dl->AddText(ImVec2(x, ty - 1.2f * u * lit), ui::mix(ui::col::text2, active ? ui::col::gold : ui::col::text, lit), tx(kKinds[c].tr, kKinds[c].en));
+        const float lit = std::fmax(ui::ease(hid + 1, active ? 1.0f : 0.0f, 22.0f, false), ui::ease(hid + 2, hot ? 0.6f : 0.0f, 25.0f, false));
+        dl->AddText(ImVec2(x, ty), ui::mix(ui::col::text2, ui::col::text, lit), tx(kKinds[c].tr, kKinds[c].en));
         if (counts) {
             dl->AddText(sf, sf->FontSize, ImVec2(x + lw[c] + cgap, ty + (ImGui::GetFontSize() - sf->FontSize) * 0.5f),
-                ui::with_alpha(ui::mix(ui::col::text2, ui::col::accent, lit), 0.55f + 0.35f * lit), cnt[c]);
+                ui::col::text2, cnt[c]);
         }
         if (active) {
             ux = x;
-            uw = w;
+            uw = lw[c];
         }
         if (clicked && !active) {
             g_filter = c;
@@ -503,17 +494,14 @@ bool category_bar(float u)
     }
     // How many were found, at the right end when there is room.
     char found[32];
-    snprintf(found, sizeof(found), tx("%zu eşya", "%zu items"), g_found.size());
+    snprintf(found, sizeof(found), tx_n(g_found.size(), "%zu eşya", "%zu item", "%zu items"), g_found.size());
     const float fw = sf->CalcTextSizeA(sf->FontSize, FLT_MAX, 0, found).x;
     if (x + 12 * u < p0.x + avail - fw) {
         dl->AddText(sf, sf->FontSize, ImVec2(p0.x + avail - fw, ty + (ImGui::GetFontSize() - sf->FontSize) * 0.5f), ui::col::text2, found);
     }
-    // The rail and the gliding bar: the end it travels toward runs ahead, the other trails.
-    const float y = p0.y + fh + 2 * u;
-    dl->AddLine(ImVec2(p0.x, y), ImVec2(p0.x + avail, y), ui::with_alpha(ui::col::frame, 0.35f), 1.0f);
-    ui::stretch_bar(id, ux, ux + uw, y);
+    ui::stretch_bar(id, ux, ux + uw, p0.y + h - bar * 0.5f);
     ImGui::SetCursorScreenPos(p0);
-    ImGui::Dummy(ImVec2(avail, fh + 4 * u));
+    ImGui::Dummy(ImVec2(avail, h));
     return changed;
 }
 
@@ -570,7 +558,7 @@ void draw_give_model(const std::vector<fs::path>& model_files, size_t shown, flo
     const bool many = all.size() > 1;
     const float each = many ? (width - ImGui::GetStyle().ItemSpacing.x) * 0.5f : width;
     ui::set_next_button_width(each);
-    if (ui::primary_button(tx("Karaktere ver", "Give to character"), why.empty())) {
+    if (ui::button(tx("Karaktere ver", "Give to character"), why.empty())) {
         send_request(*it, 1);
         sent_all_for.clear();
     }
@@ -609,28 +597,16 @@ namespace {
 void items_list(float width, float height)
 {
     const float u = ImGui::GetFontSize() / 17.0f;
-    ui::begin_card("items_list", ImVec2(width, height));
     const ImGuiStyle& st = ImGui::GetStyle();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
     const std::string why = blocker();
 
-    // Search: a magnifier on the left, a clear mark on the right, and a gold line growing along the foot while typing.
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(38 * u, st.FramePadding.y));
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    const ImVec2 f0 = ImGui::GetCursorScreenPos();
-    if (want_search_focus) {
-        want_search_focus = false;
-        ImGui::SetKeyboardFocusHere();
-    }
-    if (ImGui::InputTextWithHint("##q", tx("Eşya ara: Astrologer Gloves, Smithing Stone…", "Search items: Astrologer Gloves, Smithing Stone…"), g_query, sizeof(g_query))) {
+    ImGui::BeginGroup(); // as on My Mods: the search box, then the card
+    const SearchBox box = draw_search_box(g_query, sizeof(g_query), width, tx("Eşya ara: Astrologer Gloves, Smithing Stone…", "Search items: Astrologer Gloves, Smithing Stone…"));
+    if (box.changed) {
         search();
         pick_first();
     }
-    const bool typing = ImGui::IsItemActive();
-    const ImVec2 f1 = ImGui::GetItemRectMax();
-    const ImGuiID fid = ImGui::GetItemID();
-    ImGui::PopStyleVar();
-    if (typing) {
+    if (box.active) {
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
             step_pick(1);
         } else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
@@ -643,34 +619,7 @@ void items_list(float width, float height)
             send_request(g_items[g_picked], g_qty);
         }
     }
-    const float fa = ui::ease(fid + 31, typing ? 1.0f : 0.0f, 16.0f, false);
-    const ImVec2 mc(f0.x + 19 * u, (f0.y + f1.y) * 0.5f - 1.5f * u);
-    const ImU32 mcol = ui::mix(ui::col::text2, ui::col::accent_hot, fa);
-    dl->AddCircle(mc, 5.2f * u, mcol, 20, std::fmax(1.4f, 1.5f * u));
-    dl->AddLine(mc + ImVec2(3.8f, 3.8f) * u, mc + ImVec2(8.4f, 8.4f) * u, mcol, std::fmax(1.5f, 1.7f * u));
-    if (fa > 0.01f) {
-        const float cx = (f0.x + f1.x) * 0.5f, half = (f1.x - f0.x) * 0.5f * fa;
-        dl->AddRectFilledMultiColor(ImVec2(cx - half, f1.y - 2), ImVec2(cx, f1.y), 0, ui::with_alpha(ui::col::accent, 0.9f * fa), ui::with_alpha(ui::col::accent, 0.9f * fa), 0);
-        dl->AddRectFilledMultiColor(ImVec2(cx, f1.y - 2), ImVec2(cx + half, f1.y), ui::with_alpha(ui::col::accent, 0.9f * fa), 0, 0, ui::with_alpha(ui::col::accent, 0.9f * fa));
-    }
-    if (g_query[0]) {
-        const ImVec2 xc(f1.x - 18 * u, (f0.y + f1.y) * 0.5f);
-        const bool over = ImGui::IsMouseHoveringRect(xc - ImVec2(12, 12) * u, xc + ImVec2(12, 12) * u);
-        const float xh = ui::ease(fid + 32, over ? 1.0f : 0.0f, 22.0f, false);
-        const ImU32 xcol = ui::mix(ui::col::text2, ui::col::accent_hot, xh);
-        dl->AddLine(xc - ImVec2(4, 4) * u, xc + ImVec2(4, 4) * u, xcol, std::fmax(1.4f, 1.5f * u));
-        dl->AddLine(xc + ImVec2(-4, 4) * u, xc + ImVec2(4, -4) * u, xcol, std::fmax(1.4f, 1.5f * u));
-        if (over) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                g_query[0] = 0;
-                search();
-                pick_first();
-            }
-        }
-    }
-    ImGui::Dummy(ImVec2(0, 6 * u));
-
+    ui::begin_card("items_list", ImVec2(width, height - box.height));
     if (category_bar(u)) {
         search();
         pick_first();
@@ -744,6 +693,7 @@ void items_list(float width, float height)
                 ldl->AddRectFilledMultiColor(ImVec2(p0.x, p0.y + 1), ImVec2(p0.x + (p1.x - p0.x) * 0.85f, p1.y - 1), ui::with_alpha(ui::col::text, 0.05f * hot * e), 0, 0, ui::with_alpha(ui::col::text, 0.05f * hot * e));
             }
             if (on > 0.001f) {
+                ldl->AddRectFilled(p0, p1, ui::with_alpha(ui::col::accent, 30.0f / 255.0f * on)); // col::selection, as in the tables
                 const float half = (row_h * 0.5f - 1) * on;
                 ldl->AddRectFilledMultiColor(ImVec2(p0.x, mid - half), ImVec2(p0.x + (p1.x - p0.x) * 0.7f, mid + half), ui::with_alpha(ui::col::accent, 0.14f * on), 0, 0, ui::with_alpha(ui::col::accent, 0.14f * on));
                 ldl->AddRectFilled(ImVec2(p0.x, mid - half), ImVec2(p0.x + 2, mid + half), ui::with_alpha(ui::col::accent, on));
@@ -751,17 +701,15 @@ void items_list(float width, float height)
             }
             ldl->AddLine(ImVec2(p0.x + 12 * u, p1.y - 0.5f), ImVec2(p1.x - 12 * u, p1.y - 0.5f), ui::with_alpha(ui::col::frame, 0.10f * e), 1.0f);
             // Icon, name, kind.
-            const ImU32 kc = kind_color(it.kind);
-            kind_icon(ldl, ImVec2(p0.x + 26 * u + dx, mid), 8.5f * u, it.kind, ui::with_alpha(ui::mix(ui::col::text2, kc, 0.55f + 0.45f * std::fmax(on, hot)), e * (0.75f + 0.25f * on)), std::fmax(1.2f, 1.3f * u));
+            const float gold = std::fmax(on, hot); // the kind shows in the icon, not in a colour: red and green mean states
+            kind_icon(ldl, ImVec2(p0.x + 26 * u + dx, mid), 8.5f * u, it.kind, ui::with_alpha(ui::mix(ui::col::text2, ui::col::accent, gold), e * (0.75f + 0.25f * on)), std::fmax(1.2f, 1.3f * u));
             const char* kn = kind_name(it.kind);
             const float kw = sf->CalcTextSizeA(sf->FontSize, FLT_MAX, 0, kn).x;
-            ldl->AddText(sf, sf->FontSize, ImVec2(p1.x - 16 * u - kw + dx, mid - sf->FontSize * 0.5f), ui::with_alpha(ui::mix(ui::col::text2, kc, 0.5f * std::fmax(on, hot)), e * 0.9f), kn);
+            ldl->AddText(sf, sf->FontSize, ImVec2(p1.x - 16 * u - kw + dx, mid - sf->FontSize * 0.5f), ui::with_alpha(ui::col::text2, e), kn);
             const float nx = p0.x + 48 * u + dx;
             ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * e);
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::mix(ui::col::text, ui::col::gold, on)));
             ImGui::SetCursorScreenPos(ImVec2(nx, mid - ImGui::GetTextLineHeight() * 0.5f));
             ui::text_clipped(it.name, p1.x - 24 * u - kw - nx);
-            ImGui::PopStyleColor();
             ImGui::PopStyleVar();
             ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y));
             ImGui::PopID();
@@ -772,6 +720,7 @@ void items_list(float width, float height)
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     ui::end_card();
+    ImGui::EndGroup();
 }
 
 // Right: the picked item, how many, and the button that gives it.
@@ -787,25 +736,15 @@ void items_detail(float height)
     const char* warn = tx("Yalnızca çevrimdışı oyna: verilen eşyalarla çevrimiçi oynamak ban sebebi olabilir.", "Play offline only: playing online with given items can get you banned.");
 
     if (!it) {
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const float mark = ImGui::GetFontSize() * 3.2f; // as draw_empty_state draws it on the other tabs
-        ImGui::SetCursorScreenPos(ImVec2(at.x + (w - mark) * 0.5f, at.y + 40 * u));
-        ui::app_mark(mark, 0.4f);
-        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + 124 * u));
-        ImGui::PushFont(ui::title_font());
-        const char* t = tx("Bir eşya seç", "Pick an item");
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (w - ImGui::CalcTextSize(t).x) * 0.5f);
-        ImGui::TextUnformatted(t);
-        ImGui::PopFont();
-        ImGui::Dummy(ImVec2(0, 4 * u));
-        paragraph(tx("Soldaki listeden seç, adedi ayarla ve Karaktere ver'e bas. Çift tıklarsan hemen verilir; ok tuşları da çalışır.", "Pick from the list on the left, set the amount and press Give to character. Double-click gives it right away; the arrow keys work too."), w, ui::col::text2, 5 * u);
-        ImGui::Dummy(ImVec2(0, 14 * u));
-        if (!why.empty()) {
-            status_line(ui::col::orange, why, u);
-        }
         ImGui::PushFont(ui::small_font());
-        ImGui::SetCursorPosY(std::fmax(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - paragraph(warn, w, 0, 4 * u, false)));
-        paragraph(warn, w, ui::col::text2, 4 * u);
+        const float foot = paragraph(warn, w, 0, 0, false);
+        ImGui::PopFont();
+        draw_empty_state(tx("Bir eşya seç", "Pick an item"),
+            tx("Soldaki listeden seç, adedi ayarla ve Karaktere ver'e bas. Çift tıklarsan hemen verilir; ok tuşları da çalışır.", "Pick from the list on the left, set the amount and press Give to character. Double-click gives it right away; the arrow keys work too."),
+            why.empty() ? std::vector<EmptyRow> {} : std::vector<EmptyRow> { EmptyRow(why, ui::Tone::Orange) }, true, foot);
+        ImGui::PushFont(ui::small_font());
+        ImGui::SetCursorPosY(std::fmax(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - foot));
+        paragraph(warn, w, ui::col::text2, 0, true, true);
         ImGui::PopFont();
         ui::end_card();
         return;
@@ -829,7 +768,6 @@ void items_detail(float height)
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (1.0f - e) * 8 * u);
 
     // Header: emblem, kind, name, code.
-    const ImU32 kc = kind_color(it->kind);
     const float medal = 76 * u;
     const ImVec2 hp = ImGui::GetCursorScreenPos();
     medallion(dl, ImVec2(hp.x + medal * 0.5f, hp.y + medal * 0.5f), medal * 0.5f, it->kind, pop, e);
@@ -838,7 +776,7 @@ void items_detail(float height)
     {
         ImFont* sf = ui::small_font();
         const std::string cap = upper_tr(kind_name(it->kind));
-        ui::tracked_text(dl, sf, sf->FontSize * 0.92f, ImGui::GetCursorScreenPos(), ui::with_alpha(kc, e), cap.c_str(), 1.8f * u);
+        ui::tracked_text(dl, sf, sf->FontSize * 0.92f, ImGui::GetCursorScreenPos(), ui::with_alpha(ui::col::text2, e), cap.c_str(), 1.8f * u);
         ImGui::Dummy(ImVec2(1, sf->FontSize + 4 * u));
         ui::title(it->name, ImGui::GetCursorPosX() + w - medal - 14 * u);
         ImGui::PushFont(sf);
@@ -869,7 +807,7 @@ void items_detail(float height)
 
     // The button, and a ring and a sweep over it when a request has just gone out.
     ui::set_next_button_width(w);
-    const bool give = ui::primary_button(tx("Karaktere ver", "Give to character"), why.empty());
+    const bool give = ui::button(tx("Karaktere ver", "Give to character"), why.empty());
     const ImVec2 b0 = ImGui::GetItemRectMin(), b1 = ImGui::GetItemRectMax();
     if (give) {
         send_request(*it, g_qty);
@@ -877,7 +815,7 @@ void items_detail(float height)
     const float age = (float)(now - g_sent_t0);
     if (ui::animations && age >= 0.0f && age < 0.7f && g_sent_id == it->id) {
         const float k = age / 0.7f, out = 1.0f - std::pow(1.0f - k, 3.0f), fade = (1.0f - k) * (1.0f - k);
-        dl->AddRect(b0 - ImVec2(1, 1) * (out * 12 * u), b1 + ImVec2(1, 1) * (out * 12 * u), ui::with_alpha(ui::col::accent_hot, 0.7f * fade), 0, 0, 1.5f);
+        ui::chamfer_rect(dl, b0 - ImVec2(1, 1) * (out * 12 * u), b1 + ImVec2(1, 1) * (out * 12 * u), std::floor(ImGui::GetFontSize() * 0.22f), 0, ui::with_alpha(ui::col::accent_hot, 0.7f * fade));
         dl->PushClipRect(b0, b1, true);
         const float sx = b0.x + (b1.x - b0.x + 60 * u) * out - 60 * u;
         dl->AddRectFilledMultiColor(ImVec2(sx, b0.y), ImVec2(sx + 30 * u, b1.y), 0, ui::with_alpha(IM_COL32_WHITE, 0.45f * fade), ui::with_alpha(IM_COL32_WHITE, 0.45f * fade), 0);
@@ -892,7 +830,7 @@ void items_detail(float height)
         status_line(ui::col::orange, why, u);
     } else if (waiting) {
         char t[96];
-        snprintf(t, sizeof(t), tx("%zu istek bekliyor: karakter yüklenince verilecek.", "%zu request(s) waiting: they will be given when the character loads."), waiting);
+        snprintf(t, sizeof(t), tx_n(waiting, "%zu istek bekliyor: karakter yüklenince verilecek.", "%zu request waiting: it will be given when the character loads.", "%zu requests waiting: they will be given when the character loads."), waiting);
         status_line(ui::col::info, t, u);
     } else if (!g_sent.empty()) {
         status_line(ui::col::green, tx("Verildi: ", "Given: ") + g_sent + tx(". Envanterine bak.", ". Check your inventory."), u);
@@ -900,7 +838,7 @@ void items_detail(float height)
 
     // Recently given: tap one to pick it again. Only as many as fit above the warning at the foot.
     ImGui::PushFont(ui::small_font());
-    const float warn_h = paragraph(warn, w, 0, 4 * u, false);
+    const float warn_h = paragraph(warn, w, 0, 0, false);
     ImGui::PopFont();
     const float rh = 26 * u, head_h = ui::small_font()->FontSize + 6 * u + 8 * u;
     const float room = ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - ImGui::GetCursorPosY() - warn_h - 14 * u;
@@ -926,7 +864,7 @@ void items_detail(float height)
             }
             const float my = q0.y + rh * 0.5f;
             dl->AddRectFilledMultiColor(ImVec2(q0.x, q0.y), ImVec2(q0.x + w, q0.y + rh), ui::with_alpha(ui::col::text, 0.05f * hv), 0, 0, ui::with_alpha(ui::col::text, 0.05f * hv));
-            kind_icon(dl, ImVec2(q0.x + 12 * u, my), 6.5f * u, ri.kind, ui::with_alpha(ui::mix(ui::col::text2, kind_color(ri.kind), 0.4f + 0.5f * hv), 0.9f), std::fmax(1.1f, 1.2f * u));
+            kind_icon(dl, ImVec2(q0.x + 12 * u, my), 6.5f * u, ri.kind, ui::with_alpha(ui::mix(ui::col::text2, ui::col::accent, hv), 0.9f), std::fmax(1.1f, 1.2f * u));
             char q[12];
             snprintf(q, sizeof(q), "×%d", rc.qty);
             const float qw = ImGui::CalcTextSize(q).x;
@@ -943,7 +881,7 @@ void items_detail(float height)
     // The warning sits at the foot of the panel.
     ImGui::PushFont(ui::small_font());
     ImGui::SetCursorPosY(std::fmax(ImGui::GetCursorPosY() + 10 * u, ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - warn_h));
-    paragraph(warn, w, ui::col::text2, 4 * u);
+    paragraph(warn, w, ui::col::text2, 0);
     ImGui::PopFont();
     ui::end_card();
 }

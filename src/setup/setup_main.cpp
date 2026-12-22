@@ -180,7 +180,7 @@ void draw_ask()
 
 void draw_done()
 {
-    draw_header(g_uninstall ? tx("Kaldırma", "Removal") : tx("Kurulum", "Setup"));
+    draw_header(g_uninstall ? tx("Kaldırma", "Uninstall") : tx("Kurulum", "Setup"));
     ui::begin_card("done", ImVec2(0, 0), true);
     ui::dot(ui::Tone::Green);
     ImGui::SameLine();

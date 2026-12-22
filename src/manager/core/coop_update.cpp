@@ -106,11 +106,6 @@ std::string http_get(const std::wstring& url, size_t limit, std::string& body, C
 }
 #endif
 
-bool unpack(const fs::path& zip, const fs::path& to)
-{
-    return run_tar(L"-xf \"" + zip.native() + L"\" -C \"" + to.native() + L"\"");
-}
-
 // Copies the launcher and the SeamlessCoop folder, nothing else.
 bool copy_coop(const fs::path& from, const fs::path& to)
 {
@@ -266,8 +261,15 @@ std::string install_coop_zip(const fs::path& game_dir, const fs::path& zip, cons
         fs::remove_all(temp, ignored);
         return std::string(message);
     };
-    if (!unpack(zip, temp) || !fs::exists(temp / L"ersc_launcher.exe", ec) || !fs::exists(temp / L"SeamlessCoop" / L"ersc.dll", ec)) {
+    if (!extract_archive(zip, temp) || !fs::exists(temp / L"ersc_launcher.exe", ec) || !fs::exists(temp / L"SeamlessCoop" / L"ersc.dll", ec)) {
         return done(tx("Zip açılamadı ya da içinde Seamless Co-op yok; hiçbir şey değişmedi.", "The zip could not be opened or has no Seamless Co-op in it; nothing changed."));
+    }
+    // Co-op that is switched off has its files renamed: the update goes over them, not beside them.
+    const std::vector<fs::path> own { game_dir / L"ersc_launcher.exe", game_dir / L"SeamlessCoop" };
+    const auto woken = wake_disabled(own);
+    if (!woken.empty() && !coop_installed(game_dir)) { // one of them is locked
+        sleep_again(woken);
+        return done(tx("Kapalı Seamless Co-op dosyaları kullanımda; hiçbir şey değişmedi.", "The files of the switched-off Seamless Co-op are in use; nothing changed."));
     }
     const CoopValues mine = read_coop_settings(game_dir);
     const bool had = coop_installed(game_dir);
@@ -275,6 +277,7 @@ std::string install_coop_zip(const fs::path& game_dir, const fs::path& zip, cons
     if (had) {
         fs::remove_all(backup_dir, ec); // one step back is kept
         if (!copy_coop(game_dir, backup_dir)) {
+            sleep_again(woken);
             return done(tx("Eski sürüm yedeklenemedi; hiçbir şey değişmedi.", "Could not back up the old version; nothing changed."));
         }
     }
@@ -284,8 +287,10 @@ std::string install_coop_zip(const fs::path& game_dir, const fs::path& zip, cons
         if (had) {
             copy_coop(backup_dir, game_dir);
         }
+        sleep_again(woken);
         return done(tx("Güncelleme kurulamadı (oyun açık olabilir); eski sürüm geri kondu.", "Could not install the update (the game may be running); the old version was put back."));
     }
+    drop_disabled(own);
     const auto size = fs::file_size(game_dir / L"SeamlessCoop" / L"ersc.dll", ec);
     std::ofstream(marker(game_dir), std::ios::trunc) << tag << '\n' << size << '\n';
     return done("");

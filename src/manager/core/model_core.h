@@ -13,7 +13,7 @@ using View = std::span<const uint8_t>;
 
 // zlib stream (2-byte header + deflate) with a known output size; nullopt when damaged or larger than expected.
 std::optional<Bytes> inflate_zlib(View in, size_t expected_size);
-// "DCX\0" container: DFLT is inflated here, KRAK needs the game's own oo2core_6_win64.dll (oodle_dll).
+// "DCX\0" container: DFLT and ZSTD are unpacked here, KRAK needs the game's own oo2core_6_win64.dll (oodle_dll).
 std::optional<Bytes> dcx_decompress(View in, const fs::path& oodle_dll);
 
 struct BinderFile {

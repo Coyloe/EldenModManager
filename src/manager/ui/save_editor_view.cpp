@@ -32,6 +32,9 @@ void load(const save::SaveFile& s)
     g_bytes = save::read_bytes(s.path);
     g_error = save::validate_save(g_bytes);
     g_slots = save::parse_slots(g_bytes);
+    for (const auto& c : g_slots) {
+        ui::need_glyphs(u8(c.name));
+    }
     g_field_slot = -1;
 }
 
@@ -57,7 +60,7 @@ void apply(const save::SaveFile& s, const std::function<std::string(std::vector<
     if (err.empty()) {
         err = save::save_edits(g.backups_root, s, bytes);
     }
-    g.message = err.empty() ? done + tx(" Önceki hâli \"editor-oncesi\" olarak yedeklendi.", " The previous state was backed up as \"before-edit\".") : err;
+    g.message = err.empty() ? done + tx(" Önceki hâli \"düzenleme öncesi\" olarak yedeklendi.", " The previous state was backed up as \"before edit\".") : err;
     load(s);
     rescan_saves();
 }
@@ -92,7 +95,7 @@ bool fields_valid()
             return false;
         }
     }
-    return true;
+    return level_of_fields() >= 1;
 }
 
 bool fields_changed(const save::Slot& s)
@@ -110,20 +113,20 @@ void draw_confirm(const save::SaveFile& file)
         ImGui::OpenPopup("save_editor_confirm");
     }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui::dialog_padding());
     if (ImGui::BeginPopupModal("save_editor_confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         const int from = g_selected, to = g_target;
-        ImGui::PushFont(ui::title_font());
-        ImGui::TextUnformatted(g_ask == Ask::Save ? tx("Değişiklikler kaydedilsin mi?", "Save the changes?") : g_ask == Ask::Copy ? tx("Slot kopyalansın mı?", "Copy the slot?")
-                : g_ask == Ask::Move ? tx("Slot taşınsın mı?", "Move the slot?") : tx("Karakter silinsin mi?", "Delete the character?"));
-        ImGui::PopFont();
+        const float w = ImGui::GetFontSize() * 30;
+        ui::title(g_ask == Ask::Save ? tx("Değişiklikler kaydedilsin mi?", "Save the changes?") : g_ask == Ask::Copy ? tx("Slot kopyalansın mı?", "Copy the slot?")
+                : g_ask == Ask::Move ? tx("Slot taşınsın mı?", "Move the slot?") : tx("Karakter silinsin mi?", "Delete the character?"), ImGui::GetCursorPosX() + w);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
         if (g_ask == Ask::Delete) {
             ui::text2(slot_title(from).c_str());
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::red));
             ImGui::TextUnformatted(tx("Karakter bu kayıttan silinir; slot boş görünür.", "The character is deleted from this save; the slot will look empty."));
             ImGui::PopStyleColor();
         } else if (g_ask == Ask::Save) {
-            ui::text2((tx("Slot ", "Slot ") + std::to_string(from + 1) + tx(": rün ", ": runes ") + std::to_string(g_runes) + tx(", seviye ", ", level ") + std::to_string(level_of_fields())).c_str());
+            ui::text2((tx("Slot ", "Slot ") + std::to_string(from + 1) + tx(": rün ", ": runes ") + std::to_string(g_runes) + tx(", Level ", ", level ") + std::to_string(level_of_fields())).c_str());
         } else {
             ui::text2((slot_title(from) + "  →  " + slot_title(to)).c_str());
             if (g_slots[to].active) {
@@ -132,7 +135,8 @@ void draw_confirm(const save::SaveFile& file)
                 ImGui::PopStyleColor();
             }
         }
-        ui::text2(tx("Kayıt dosyası önce \"editor-oncesi\" olarak yedeklenir.", "The save file is first backed up as \"before-edit\"."));
+        ui::text2(tx("Kayıt dosyası önce \"düzenleme öncesi\" olarak yedeklenir.", "The save file is first backed up as \"before edit\"."));
+        ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0, 4));
         const bool go = g_ask == Ask::Delete ? ui::danger_button(tx("Sil", "Delete"), !g.running)
                                              : ui::primary_button(g_ask == Ask::Save ? tx("Kaydet", "Save") : g_ask == Ask::Copy ? tx("Kopyala", "Copy") : tx("Taşı", "Move"), !g.running);
@@ -155,7 +159,7 @@ void draw_confirm(const save::SaveFile& file)
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ui::button(tx("Vazgeç", "Cancel"))) {
+        if (ui::cancel_button(tx("Vazgeç", "Cancel"))) {
             g_ask = Ask::None;
             ImGui::CloseCurrentPopup();
         }
@@ -176,15 +180,20 @@ void draw_editor(const save::Slot& s)
     }
     ImGui::BeginDisabled(!s.intact || g.running);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, ImGui::GetFontSize() * 0.35f));
-    const float input_w = ImGui::GetFontSize() * 6.5f;
-    ImGui::SetNextItemWidth(input_w * 1.6f);
-    ImGui::InputInt(tx("Rün", "Runes"), &g_runes, 0);
+    const char* const runes = tx("Rün", "Runes");
+    const float column = ui::label_column({ runes, k_stat_names[0], k_stat_names[1], k_stat_names[2], k_stat_names[3], k_stat_names[4], k_stat_names[5], k_stat_names[6], k_stat_names[7] });
+    ui::row_label(runes, column);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
+    ImGui::InputInt("##runes", &g_runes, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(0, 2));
     if (ImGui::BeginTable("stats", 2, ImGuiTableFlags_SizingStretchSame)) { // rows read CellPadding as they start
         for (int k = 0; k < 8; ++k) {
             ImGui::TableNextColumn();
-            ImGui::SetNextItemWidth(input_w);
-            ImGui::InputInt(k_stat_names[k], &g_stats[k], 0);
+            ImGui::PushID(k);
+            ui::row_label(k_stat_names[k], column);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4);
+            ImGui::InputInt("##stat", &g_stats[k], 0);
+            ImGui::PopID();
         }
         ImGui::EndTable();
     }
@@ -194,7 +203,7 @@ void draw_editor(const save::Slot& s)
     ImGui::PushFont(ui::small_font());
     if (!fields_valid()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::red));
-        ImGui::TextUnformatted(tx("Nitelikler 1-99, rün 0-999 999 999 arasında olmalı.", "Attributes must be 1-99 and runes 0-999 999 999."));
+        ImGui::TextUnformatted(tx("Statlar 1-99, rün 0-999 999 999 arasında olmalı.", "Stats must be 1-99 and runes 0-999 999 999."));
         ImGui::PopStyleColor();
     } else {
         ImGui::PushTextWrapPos(0);
@@ -209,12 +218,14 @@ void draw_actions(const save::Slot& s)
 {
     const bool can = s.intact && !g.running;
     const bool valid = fields_valid();
-    if (ui::primary_button(tx("Kaydet", "Save"), can && valid && fields_changed(s))) {
+    if (ui::button(tx("Kaydet", "Save"), can && valid && fields_changed(s))) {
         g_ask = Ask::Save;
     }
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(valid ? ("Level " + std::to_string(level_of_fields())).c_str() : "Level ?");
+    // Stats can each be fine and still add up to less than level 1.
+    const bool too_low = !valid && level_of_fields() < 1;
+    ImGui::TextUnformatted(too_low ? tx("Level 1'in altında", "Below level 1") : valid ? ("Level " + std::to_string(level_of_fields())).c_str() : "Level ?");
     const float del_w = ImGui::CalcTextSize(tx("Karakteri sil", "Delete character")).x + ImGui::GetStyle().FramePadding.x * 2;
     ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - del_w));
     if (ui::danger_button(tx("Karakteri sil", "Delete character"), s.active && !g.running)) {
@@ -223,7 +234,8 @@ void draw_actions(const save::Slot& s)
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tx("Hedef", "Target"));
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11);
+    const ImGuiStyle& st = ImGui::GetStyle(); // the list takes what the two buttons leave: both rows end at the panel's edge
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(tx("Kopyala", "Copy")).x - ImGui::CalcTextSize(tx("Taşı", "Move")).x - st.FramePadding.x * 4 - st.ItemSpacing.x * 2);
     if (ui::begin_combo("##target", slot_title(g_target).c_str())) {
         for (int i = 0; i < save::k_slots; ++i) {
             if (i != g_selected && ImGui::Selectable(slot_title(i).c_str(), i == g_target)) {
@@ -242,13 +254,16 @@ void draw_actions(const save::Slot& s)
     }
 }
 
-void draw_detail(float height, const save::SaveFile& file)
+const save::SaveFile* g_file = nullptr; // the save on the page, for draw_split's two halves
+
+void draw_detail(float height)
 {
+    const save::SaveFile& file = *g_file;
     ui::begin_card("char_detail", ImVec2(0, height));
     if (g_selected < 0 || !g_slots[g_selected].active) {
         const int count = (int)std::count_if(g_slots.begin(), g_slots.end(), [](const save::Slot& s) { return s.active; });
-        draw_empty_state(height, tx("Karakter düzenleyici", "Character editor"),
-            count ? tx("Bu kayıtta ", "Characters in this save: ") + std::to_string(count) + tx(" karakter var. Soldaki listeden birini seç.", " . Pick one from the list on the left.") : tx("Bu kayıtta karakter yok.", "There is no character in this save."),
+        draw_empty_state(tx("Karakter düzenleyici", "Character editor"),
+            count ? tx("Bu kayıtta ", "This save has ") + std::to_string(count) + tx_n((size_t)count, " karakter var. Soldaki listeden birini seç.", " character. Pick it from the list on the left.", " characters. Pick one from the list on the left.") : tx("Bu kayıtta karakter yok.", "There is no character in this save."),
             { tx("Rün ve statları değiştir, Level kendiliğinden hesaplanır", "Change runes and stats, the level is calculated for you"), tx("Karakteri başka bir slota kopyala ya da taşı", "Copy or move a character to another slot"),
                 tx("Her değişiklikten önce kayıt dosyası yedeklenir", "The save file is backed up before every change") });
         ui::end_card();
@@ -256,10 +271,12 @@ void draw_detail(float height, const save::SaveFile& file)
     }
     const save::Slot& s = g_slots[g_selected];
     const float actions_h = ImGui::GetFrameHeightWithSpacing() * 2.0f;
-    ImGui::BeginChild("char_body", ImVec2(0, ImGui::GetContentRegionAvail().y - actions_h));
+    g.toast_lift += ImGui::GetFrameHeightWithSpacing(); // two rows of buttons here
+    begin_detail_body("char_body", actions_h);
     ImGui::PushFont(ui::title_font());
     ImGui::TextUnformatted(u8(s.name).c_str());
     ImGui::PopFont();
+    ImGui::AlignTextToFramePadding(); // the text beside the pill sits on its centre line
     ui::pill(s.intact ? tx("Sağlam", "Healthy") : tx("Salt okunur", "Read-only"), s.intact ? ui::Tone::Green : ui::Tone::Orange);
     ImGui::SameLine();
     ui::text2((tx("Slot ", "Slot ") + std::to_string(g_selected + 1) + "  ·  " + time_text(s.seconds)).c_str());
@@ -286,21 +303,25 @@ void draw_list(float width, float height)
 {
     ui::begin_card("char_list", ImVec2(width, height));
     const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_PadOuterX;
-    if (!ImGui::BeginTable("chars", 3, flags)) {
+    ImGuiStorage* const storage = ImGui::GetStateStorage();
+    const ImGuiID scroll_key = ImGui::GetID("chars");
+    if (!ImGui::BeginTable("chars", 3, flags, ImVec2(list_width("chars"), 0))) {
         ui::end_card();
         return;
     }
+    note_scroll(storage, scroll_key);
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tx("Karakter", "Character"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tx("Süre", "Play time"), ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(tx("000 sa 00 dk  ", "000 h 00 min  ")).x);
     ImGui::TableSetupColumn(tx("Durum", "Status"), ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(tx("Salt okunur    ", "Read-only    ")).x);
     ImGui::PushFont(ui::small_font());
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::text2));
-    ui::table_headers();
+    ui::table_headers(0b110);
     ImGui::PopStyleColor();
     ImGui::PopFont();
 
-    const float row_h = ImGui::GetFrameHeight() * 1.55f;
+    const float row_h = std::floor(56 * ImGui::GetFontSize() / 17.0f); // as on My Mods
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, 0));
     for (int i = 0; i < save::k_slots; ++i) {
         const save::Slot& s = g_slots[i];
         ImGui::PushID(i);
@@ -310,7 +331,9 @@ void draw_list(float width, float height)
         }
         ImGui::TableSetColumnIndex(0);
         const ImVec2 top = ImGui::GetCursorPos();
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0)); // the hit box stays inside the row
         const bool picked = ImGui::Selectable("##row", false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(0, row_h));
+        ImGui::PopStyleVar();
         ui::row_hover(i == g_selected);
         if (picked) {
             g_selected = i;
@@ -327,16 +350,17 @@ void draw_list(float width, float height)
         ImGui::TableSetColumnIndex(1);
         center(ImGui::GetFrameHeight());
         ImGui::AlignTextToFramePadding();
-        ui::text2(s.active ? time_text(s.seconds).c_str() : "");
+        ui::text2_centered(s.active ? time_text(s.seconds).c_str() : "—");
         ImGui::TableSetColumnIndex(2);
         center(ImGui::GetFrameHeight());
         if (s.active) {
-            ui::pill(s.intact ? tx("Sağlam", "Healthy") : tx("Salt okunur", "Read-only"), s.intact ? ui::Tone::Green : ui::Tone::Orange);
+            ui::pill(s.intact ? tx("Sağlam", "Healthy") : tx("Salt okunur", "Read-only"), s.intact ? ui::Tone::Green : ui::Tone::Orange, true);
         } else {
-            ui::pill(tx("Boş", "Empty"), ui::Tone::Grey);
+            ui::pill(tx("Boş", "Empty"), ui::Tone::Grey, true);
         }
         ImGui::PopID();
     }
+    ImGui::PopStyleVar();
     ImGui::EndTable();
     ui::end_card();
 }
@@ -348,16 +372,10 @@ void draw_characters(float height, const save::SaveFile& file)
     ensure_loaded(file);
     if (!g_error.empty()) {
         ui::begin_card("char_error", ImVec2(0, height));
-        ImGui::SetCursorPosY(height * 0.4f);
-        ImGui::TextUnformatted(tx("Bu kayıt düzenlenemez", "This save cannot be edited"));
-        ui::text2(g_error.c_str());
+        draw_empty_state(tx("Bu kayıt düzenlenemez", "This save cannot be edited"), g_error);
         ui::end_card();
         return;
     }
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const float avail = ImGui::GetContentRegionAvail().x;
-    const float detail_w = std::max(avail * 0.42f, ImGui::GetFontSize() * 24);
-    draw_list(avail - detail_w - spacing, height);
-    ImGui::SameLine();
-    draw_detail(height, file);
+    g_file = &file;
+    draw_split(height, draw_list, draw_detail);
 }

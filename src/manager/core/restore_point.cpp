@@ -12,6 +12,7 @@ namespace mgr {
 namespace {
 
 constexpr const wchar_t* k_config = L"mod_loader_config.ini";
+constexpr const wchar_t* k_before = L"mod_loader_config.ini.before-restore";
 
 std::string mod_line(const ModEntry& m) { return (m.kind == ModKind::Dll ? "d:" : "f:") + m.name; }
 
@@ -127,6 +128,11 @@ std::string apply_restore_point(const RestorePoint& point, const fs::path& game_
         if (const std::string e = save::write_save_safely(target.path, bytes); !e.empty()) {
             return tx("Kayıt geri yüklenemedi: ", "Could not restore a save: ") + e;
         }
+    }
+    // No config in the point: there was none then, every mod was on. Today's is set aside, not lost.
+    if (!fs::exists(point.dir / k_config, ec) && fs::exists(game_dir / k_config, ec)
+        && !MoveFileExW((game_dir / k_config).c_str(), (game_dir / k_before).c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        return tx("Mod ayarları geri yüklenemedi (dosya kilitli olabilir).", "Could not restore the mod settings (the file may be locked).");
     }
     if (fs::exists(point.dir / k_config, ec) && !copy_over(point.dir / k_config, game_dir / k_config)) {
         return tx("Mod ayarları geri yüklenemedi (dosya kilitli olabilir).", "Could not restore the mod settings (the file may be locked).");

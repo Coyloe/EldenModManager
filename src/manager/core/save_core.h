@@ -94,6 +94,7 @@ void prune_auto_backups(const fs::path& backups, const SaveFile& save, size_t ke
 // --- save_editor.cpp --- in-memory edits; each returns "" or the reason, and leaves bytes untouched on failure.
 constexpr uint32_t k_max_runes = 999'999'999;
 constexpr uint32_t k_min_stat = 1, k_max_stat = 99;
+constexpr uint32_t k_min_stat_sum = k_level_base + 1; // level 1: the lowest the game has
 // Runes and the 8 stats of an intact slot; level = sum - 79, written to the slot and its profile summary.
 std::string set_slot_values(std::vector<uint8_t>& bytes, int slot, uint32_t runes, const std::array<uint32_t, 8>& stats);
 // Slot data and summary from -> to, which becomes active; move also marks from empty. Same file = same Steam ID.

@@ -67,7 +67,6 @@ bool emm_wrapped_button(const char* label, bool enabled)
 
 bool emm_danger_button(const char* label) { return ui::danger_button(label); }
 bool emm_button_enabled(const char* label, bool enabled) { return ui::button(label, enabled); }
-bool emm_primary_button(const char* label) { return ui::primary_button(label); }
 
 bool emm_input_text_hint(const char* id, const char* hint, char* buffer, int32_t size)
 {
@@ -81,7 +80,11 @@ void emm_text_disabled(const char* text) { ImGui::TextDisabled("%s", text); }
 void emm_text_wrapped(const char* text, bool red)
 {
     ImGui::PushStyleColor(ImGuiCol_Text, red ? ui::col::red : ui::col::text2);
+    const bool wrap = ui::push_dialog_wrap();
     ImGui::TextWrapped("%s", text);
+    if (wrap) {
+        ImGui::PopTextWrapPos();
+    }
     ImGui::PopStyleColor();
 }
 
@@ -106,7 +109,7 @@ void emm_open_popup(const char* id) { ImGui::OpenPopup(id); }
 bool emm_modal_begin(const char* id)
 {
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui::dialog_padding());
     return ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar);
 }
 

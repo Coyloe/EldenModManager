@@ -401,7 +401,7 @@ std::string apply_profile(const fs::path& game_dir, const Profile& profile, bool
     if (!ok) {
         error = tx("Profil uygulanamadı (dosya kilitli veya yazma izni yok).", "Could not apply the profile (file locked or no write permission).");
     } else {
-        // Trust the result, not the return values: two mods sharing a name share one on / off line, for one.
+        // Trust the result, not the return values.
         const ProfilePlan left = plan_profile(profile, switched());
         if (!left.turn_on.empty() || !left.turn_off.empty() || left.reorder) {
             error = tx("Profil uygulanamadı: bazı modların durumu veya sırası ayarlanamıyor (aynı adlı iki mod olabilir).", "Could not apply the profile: the state or order of some mods cannot be set (two mods may share a name).");

@@ -248,7 +248,7 @@ std::optional<Model> load_model(const fs::path& file, const fs::path& oodle_dll,
     }
     std::vector<Bytes> tex_binders; // keeps the texbnd buffer alive for the TPF views below
     auto files = read_bnd4(*binder);
-    const std::string name = lower(file.filename().string());
+    const std::string name = lower(u8(file.filename().native())); // .string() throws on letters outside the Windows code page
     if (ends_with(name, ".chrbnd.dcx")) {
         fs::path texbnd = file;
         texbnd.replace_filename(file.filename().wstring().substr(0, file.filename().wstring().size() - 11) + L".texbnd.dcx");

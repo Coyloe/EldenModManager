@@ -18,13 +18,14 @@ mgr::Sources g_src;
 bool g_loaded = false;
 std::mutex g_mutex;
 struct Reply {
-    std::string key, tag, error;
+    std::string key, repo, tag, error;
 };
 std::vector<Reply> g_replies;
 std::vector<std::future<void>> g_jobs;
 std::set<std::string> g_busy;
 std::map<std::string, std::string> g_status; // key -> the last thing to tell about it
 std::map<std::string, bool> g_status_bad;
+std::string g_ver_key; // the mod the "Installed version" box was filled for
 
 fs::path sources_file()
 {
@@ -48,7 +49,7 @@ void start_check(const std::string& key)
     g_status[key] = tx("Kontrol ediliyor…", "Checking…");
     g_status_bad[key] = false;
     g_jobs.push_back(std::async(std::launch::async, [key, repo = it->second.repo] {
-        Reply r { key, "", "" };
+        Reply r { key, repo, "", "" };
         r.tag = mgr::fetch_latest_tag(repo, r.error);
         std::lock_guard<std::mutex> lock(g_mutex);
         g_replies.push_back(std::move(r));
@@ -62,6 +63,10 @@ void apply_reply(const Reply& r)
     if (it == g_src.end()) {
         return; // unlinked while it ran
     }
+    if (it->second.repo != r.repo) { // linked to another repository while it ran: ask about that one
+        start_check(r.key);
+        return;
+    }
     auto& s = it->second;
     if (r.tag.empty()) {
         g_status[r.key] = r.error;
@@ -73,7 +78,7 @@ void apply_reply(const Reply& r)
     g_status_bad[r.key] = false;
     if (s.known.empty()) { // first check: the version the user has is not known, so today's newest counts
         s.known = r.tag;
-        g_status[r.key] = tx("Bağlandı. Şu anki sürüm ", "Linked. Current version taken to be ") + r.tag + tx(" kabul edildi; farklı bir sürüm kuruluysa aşağıdan düzelt.", "; if a different one is installed, fix it below.");
+        g_status[r.key] = tx("Bağlandı. Kurulu sürüm ", "Linked. Installed version assumed to be ") + r.tag + tx(" olarak kabul edildi; farklıysa aşağıdan düzelt.", "; if it is different, fix it below.");
     } else if (mgr::update_available(s)) {
         g_status[r.key] = tx("Yeni sürüm var: ", "New version available: ") + r.tag;
     } else {
@@ -143,13 +148,14 @@ void draw_update_section(const mgr::ModEntry& m)
             link[0] = 0;
         }
         if (link[0] && repo.empty()) {
-            ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
-            ImGui::TextUnformatted(tx("GitHub bağlantısı gibi görünmüyor", "This does not look like a GitHub link"));
+            ImGui::TextWrapped("%s", tx("GitHub bağlantısı gibi görünmüyor", "This does not look like a GitHub link"));
             ImGui::PopStyleColor();
         } else if (!link[0]) {
             ImGui::PushFont(ui::small_font());
+            ImGui::PushTextWrapPos(0);
             ui::text2(tx("Yeni sürüm çıkınca burada ve listede görünür. Yalnızca GitHub yayınları desteklenir.", "New versions show here and in the list. Only GitHub releases are supported."));
+            ImGui::PopTextWrapPos();
             ImGui::PopFont();
         }
         ImGui::Dummy(ImVec2(0, 2 * u));
@@ -162,10 +168,9 @@ void draw_update_section(const mgr::ModEntry& m)
     ImGui::PushFont(ui::small_font());
     ui::text2(tx("Kurulu sürüm", "Installed version"));
     ImGui::PopFont();
-    static std::string ver_key;
     static char ver[80] = "";
-    if (ver_key != key) {
-        ver_key = key;
+    if (g_ver_key != key) {
+        g_ver_key = key;
         snprintf(ver, sizeof(ver), "%s", s.known.c_str());
     }
     ImGui::SetNextItemWidth(160 * u);
@@ -174,7 +179,7 @@ void draw_update_section(const mgr::ModEntry& m)
         save_links();
     }
     ImGui::SameLine();
-    ui::text2(s.latest.empty() ? tx("son sürüm: henüz bilinmiyor", "latest version: not known yet") : (tx("son sürüm: ", "latest version: ") + s.latest).c_str());
+    ui::text2(s.latest.empty() ? tx("Son sürüm: henüz bilinmiyor", "Latest version: not known yet") : (tx("Son sürüm: ", "Latest version: ") + s.latest).c_str());
     const bool update = mgr::update_available(s);
     if (const auto st = g_status.find(key); st != g_status.end() && !st->second.empty()) {
         const bool bad = g_status_bad[key];
@@ -186,16 +191,24 @@ void draw_update_section(const mgr::ModEntry& m)
         ImGui::TextWrapped(tx("Yeni sürüm var: %s", "New version available: %s"), s.latest.c_str());
         ImGui::PopStyleColor();
     }
+    // The detail panel is narrow: a button that does not fit beside the last one starts a new row.
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const auto beside = [right](const char* label) {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        if (ImGui::GetItemRectMax().x + st.ItemSpacing.x + ImGui::CalcTextSize(label).x + st.FramePadding.x * 2 <= right) {
+            ImGui::SameLine();
+        }
+    };
     if (ui::button(tx("Şimdi kontrol et", "Check now"), !busy)) {
         start_check(key);
     }
-    ImGui::SameLine();
+    beside(update ? tx("İndirme sayfasını aç", "Open download page") : tx("Sayfayı aç", "Open page"));
     if (ui::button(update ? tx("İndirme sayfasını aç", "Open download page") : tx("Sayfayı aç", "Open page"))) {
         const std::wstring url = L"https://github.com/" + std::wstring(s.repo.begin(), s.repo.end()) + L"/releases/latest";
         ShellExecuteW(g.hwnd, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
     if (update) {
-        ImGui::SameLine();
+        beside(tx("Güncelledim", "I updated it"));
         if (ui::button(tx("Güncelledim", "I updated it"))) {
             s.known = s.latest;
             snprintf(ver, sizeof(ver), "%s", s.known.c_str());
@@ -203,15 +216,32 @@ void draw_update_section(const mgr::ModEntry& m)
             save_links();
         }
     }
-    ImGui::SameLine();
+    beside(tx("Bağlantıyı kaldır", "Remove link"));
     if (ui::button(tx("Bağlantıyı kaldır", "Remove link"))) {
         g_src.erase(key);
         g_status.erase(key);
-        ver_key.clear();
+        g_ver_key.clear();
         save_links();
     }
     ImGui::Dummy(ImVec2(0, 2 * u));
     ImGui::PopID();
+}
+
+void updates_rename_mod(const mgr::ModEntry& m, const std::string& new_name)
+{
+    mgr::rename_source(g_src, m.kind, m.name, new_name);
+    g_status.erase(mgr::source_key(m.kind, m.name));
+    g_status.erase(mgr::source_key(m.kind, new_name));
+    g_ver_key.clear();
+    save_links();
+}
+
+void updates_remove_mod(const mgr::ModEntry& m)
+{
+    g_src.erase(mgr::source_key(m.kind, m.name));
+    g_status.erase(mgr::source_key(m.kind, m.name));
+    g_ver_key.clear();
+    save_links();
 }
 
 void updates_forget_status()

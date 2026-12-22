@@ -83,7 +83,12 @@ Ini read_ini(const fs::path& file)
     Ini ini;
     std::ifstream in(file);
     std::string line, section;
+    bool first = true;
     while (std::getline(in, line)) {
+        if (first && line.starts_with("\xEF\xBB\xBF")) { // saved as "UTF-8 with BOM": else the first section is lost
+            line.erase(0, 3);
+        }
+        first = false;
         line = trim(line);
         if (line.empty() || line[0] == ';' || line[0] == '#') {
             continue;
@@ -91,6 +96,11 @@ Ini read_ini(const fs::path& file)
         if (line.front() == '[' && line.back() == ']') {
             section = trim(line.substr(1, line.size() - 2));
             ini[section];
+            continue;
+        }
+        if (const size_t end = line.front() == '"' ? line.find('"', 1) : std::string::npos; end != std::string::npos) {
+            const size_t eq = line.find('=', end); // a file name cannot hold a quote, so this one ends the name
+            ini[section].emplace_back(line.substr(1, end - 1), eq == std::string::npos ? std::string() : trim(line.substr(eq + 1)));
             continue;
         }
         auto eq = line.find('=');
@@ -103,9 +113,31 @@ Ini read_ini(const fs::path& file)
     return ini;
 }
 
+std::string ini_key(const std::string& name)
+{
+    const bool plain = name.empty() || (!strchr(";#[", name.front()) && name.find('=') == std::string::npos);
+    return plain ? name : '"' + name + '"';
+}
+
+bool is_install_leftover(const fs::path& p)
+{
+    const std::wstring ext = p.extension().native();
+    return _wcsicmp(ext.c_str(), L".emm-new") == 0 || _wcsicmp(ext.c_str(), L".emm-old") == 0;
+}
+
 bool is_disabled(const Ini& ini, const std::string& name)
 {
     return ini_get(ini, "disabled", name) != nullptr;
+}
+
+bool is_dll_disabled(const Ini& ini, const std::string& name)
+{
+    return is_disabled(ini, name) || is_disabled(ini, name + ".dll");
+}
+
+bool is_folder_disabled(const Ini& ini, const std::string& name)
+{
+    return is_disabled(ini, name) || is_disabled(ini, name + "/");
 }
 
 Ini coop_ini(Ini ini)
@@ -118,24 +150,33 @@ Ini coop_ini(Ini ini)
     return ini;
 }
 
+bool is_mod_folder(const fs::path& game_dir, const fs::path& folder)
+{
+    const std::wstring f = normalize_rel(folder.lexically_normal().native()), game = normalize_rel(game_dir.lexically_normal().native());
+    return f != game && f != game + L"\\mods" && !(game + L"\\").starts_with(f + L"\\");
+}
+
 std::vector<FileRoot> select_file_roots(const fs::path& game_dir, const fs::path& mods_dir, const Ini& ini)
 {
     std::vector<FileRoot> roots;
     if (auto it = ini.find("files"); it != ini.end() && !it->second.empty()) {
         for (const auto& [name, value] : it->second) {
             fs::path p = wide(value);
-            roots.push_back({ name, p.is_absolute() ? p : game_dir / p });
+            p = p.is_absolute() ? p : game_dir / p;
+            if (is_mod_folder(game_dir, p)) {
+                roots.push_back({ name, p });
+            }
         }
     } else {
         std::error_code ec;
         for (const auto& e : fs::directory_iterator(mods_dir, ec)) {
-            if (e.is_directory()) {
+            if (e.is_directory() && !is_install_leftover(e.path())) {
                 roots.push_back({ u8(e.path().filename().native()), e.path() });
             }
         }
         std::sort(roots.begin(), roots.end(), [](const FileRoot& a, const FileRoot& b) { return a.path < b.path; });
     }
-    std::erase_if(roots, [&](const FileRoot& r) { return is_disabled(ini, r.name); });
+    std::erase_if(roots, [&](const FileRoot& r) { return is_folder_disabled(ini, r.name); });
     return roots;
 }
 
@@ -203,7 +244,7 @@ std::vector<DllModInfo> list_dll_mods(const fs::path& mods_dir, const Ini& ini)
             continue;
         }
         DllModInfo mod { u8(e.path().stem().native()), e.path(), -1, false };
-        mod.disabled = is_disabled(ini, mod.name);
+        mod.disabled = is_dll_disabled(ini, mod.name);
         mod.required = ini_get(ini, "required", mod.name) || ini_get(ini, "required", mod.name + ".dll");
 
         long long from_file;

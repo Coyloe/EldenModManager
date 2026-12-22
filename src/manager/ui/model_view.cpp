@@ -236,7 +236,7 @@ void draw_model_view(const mgr::ModEntry& m, float w, float h)
         const ImVec2 ts = ImGui::CalcTextSize(hint, nullptr, false, wrap);
         const float top = p1.y - ts.y - 12;
         dl->PushClipRect(p0, p1, true);
-        dl->AddRectFilled(ImVec2(p0.x, top - 6), p1, IM_COL32(0x10, 0x0D, 0x09, 190), r, ImDrawFlags_RoundCornersBottom);
+        dl->AddRectFilled(ImVec2(p0.x, top - 6), p1, ui::with_alpha(ui::col::card_foot, 0.75f), r, ImDrawFlags_RoundCornersBottom);
         dl->AddText(nullptr, 0, ImVec2(p0.x + pad, top), ui::col::text2, hint, nullptr, wrap);
         dl->PopClipRect();
     }

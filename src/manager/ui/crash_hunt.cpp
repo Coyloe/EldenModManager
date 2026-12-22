@@ -3,12 +3,14 @@
 // %APPDATA%\EldenModManager\crash_hunt.txt, so closing the manager mid-hunt never leaves mods switched off for good.
 #include "lang.h"
 #include "app_state.h"
+#include "manager/core/merged_mod.h"
 #include "theme.h"
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <imgui.h>
+#include <sstream>
 
 namespace {
 
@@ -25,6 +27,7 @@ struct Hunt {
     std::vector<std::string> original; // mods that were on before the hunt
     std::vector<std::string> suspects;
     std::vector<std::string> testing;  // the suspects that are on in this round
+    std::string stuck;         // a mod that could not be switched back when the hunt ended
 } h;
 
 std::string key_of(const mgr::ModEntry& m)
@@ -59,7 +62,7 @@ void save_state()
         return;
     }
     fs::create_directories(f.parent_path(), ec);
-    std::ofstream o(f, std::ios::binary | std::ios::trunc);
+    std::ostringstream o;
     o << "coop\t" << h.coop << "\nsection\t" << h.had_section << "\nstage\t" << h.stage << "\nround\t" << h.round << "\nseen\t" << h.seen << "\nlog\t" << h.log_before << "\n";
     for (const auto& k : h.original) {
         o << "O\t" << k << "\n";
@@ -70,31 +73,52 @@ void save_state()
     for (const auto& k : h.testing) {
         o << "T\t" << k << "\n";
     }
+    mgr::write_text(f, o.str());
 }
 
 const std::vector<mgr::ModEntry>& hunted() { return h.coop ? g.coop_mods : g.mods; }
 
 // One mod on or off, then the list is read again: a change can rename files and the entries are stale after it.
-void set_mod(const std::string& key, bool want)
+bool set_mod(const std::string& key, bool want)
 {
     for (const auto& m : hunted()) {
         if (key_of(m) != key) {
             continue;
         }
-        if (m.enabled != want && !(h.coop ? mgr::set_coop_enabled : mgr::set_enabled)(*g.game_dir, m, want)) {
+        const bool ok = m.enabled == want || (h.coop ? mgr::set_coop_enabled : mgr::set_enabled)(*g.game_dir, m, want);
+        if (!ok) {
             g.message = name_of(key) + tx(" değiştirilemedi (dosya kilitli olabilir).", " could not be changed (a file may be locked).");
         }
         rescan_mods();
-        return;
+        return ok;
     }
+    return true; // no longer installed: nothing to switch
+}
+
+// Merged mods are set after the others: in co-op, switching one of its sources switches the merged mod too.
+std::vector<std::pair<std::string, bool>> merged_mods() // key, on now
+{
+    std::vector<std::pair<std::string, bool>> out;
+    for (const auto& m : hunted()) {
+        if (mgr::is_merged_mod(m)) {
+            out.push_back({ key_of(m), m.enabled });
+        }
+    }
+    return out;
 }
 
 void apply_round()
 {
     const size_t take = (h.suspects.size() + 1) / 2;
     h.testing.assign(h.suspects.begin(), h.suspects.begin() + take);
+    const auto merged = merged_mods();
     for (const auto& k : h.suspects) {
-        set_mod(k, has(h.testing, k));
+        if (std::none_of(merged.begin(), merged.end(), [&](const auto& m) { return m.first == k; })) {
+            set_mod(k, has(h.testing, k));
+        }
+    }
+    for (const auto& [k, was] : merged) {
+        set_mod(k, has(h.suspects, k) ? has(h.testing, k) : was);
     }
     h.stage = Ready;
     h.seen = false;
@@ -102,10 +126,22 @@ void apply_round()
 }
 
 // Every mod that was on goes back on, except keep_off (the culprit, when the user asks for it).
-void finish(const std::string& keep_off)
+bool finish(const std::string& keep_off)
 {
+    h.stuck.clear();
+    const auto merged = merged_mods();
     for (const auto& k : h.original) {
-        set_mod(k, k != keep_off);
+        if (!set_mod(k, k != keep_off)) {
+            h.stuck = name_of(k);
+        }
+    }
+    for (const auto& [k, was] : merged) {
+        if (!set_mod(k, has(h.original, k) && k != keep_off)) {
+            h.stuck = name_of(k);
+        }
+    }
+    if (!h.stuck.empty()) {
+        return false; // the hunt and its saved state stay, so it can be tried again
     }
     // Co-op followed the normal list before the hunt: give that back (unless a mod is to stay off in co-op).
     if (h.coop && !h.had_section && keep_off.empty()) {
@@ -114,6 +150,7 @@ void finish(const std::string& keep_off)
     }
     h = Hunt();
     save_state();
+    return true;
 }
 
 int tries_left()
@@ -239,20 +276,27 @@ void crash_hunt_start(bool coop)
     apply_round();
 }
 
-void draw_crash_hunt()
+// The game's end moves the hunt on: the round is over and the user is asked how it went.
+void crash_hunt_poll()
 {
-    if (!h.active) {
+    if (!h.active || h.stage != Playing) {
         return;
     }
-    // The game's end moves the hunt on: the round is over and the user is asked how it went.
-    if (h.stage == Playing) {
-        if (g.running) {
-            h.seen = true;
-        } else if (h.seen) {
-            rescan_mods(); // reads the log the game just wrote
-            h.stage = Ask;
-            save_state();
-        }
+    if (g.running && !h.seen) {
+        h.seen = true;
+        save_state(); // the manager may be closed before the game is
+    } else if (!g.running && h.seen) {
+        rescan_mods(); // reads the log the game just wrote
+        h.stage = Ask;
+        save_state();
+    }
+}
+
+void draw_crash_hunt()
+{
+    crash_hunt_poll();
+    if (!h.active) {
+        return;
     }
     if (!ImGui::IsPopupOpen("crash_hunt")) {
         ImGui::OpenPopup("crash_hunt");
@@ -260,13 +304,12 @@ void draw_crash_hunt()
     const float u = ImGui::GetFontSize() / 17.0f;
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(560 * u, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28 * u, 24 * u));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui::dialog_padding());
     if (ImGui::BeginPopupModal("crash_hunt", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImGui::PushFont(ui::title_font());
         ImGui::TextUnformatted(h.stage == Found ? tx("Çökmenin sebebi bulundu", "Cause of the crash found") : tx("Çökmeyi bul", "Find crash"));
         ImGui::PopFont();
-        ImGui::Dummy(ImVec2(0, 4 * u));
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 504 * u);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
         const bool busy = g.running;
         if (h.stage == Ready) {
             wrapped2(tx("Şüpheli modların yarısı kapatıldı. Oyunu başlat, çökmeye yol açan şeyi yapmaya çalış (ya da birkaç dakika oyna), sonra oyunu kapat.", "Half of the suspect mods were turned off. Start the game, try to do what caused the crash (or play for a few minutes), then close the game."));
@@ -275,8 +318,8 @@ void draw_crash_hunt()
             name_list(tx("KAPALI", "OFF"), h.testing, false, ui::col::red);
             wrapped2(tx("Tur ", "Round ") + std::to_string(h.round) + tx("  ·  kalan şüpheli ", "  ·  suspects left: ") + std::to_string(h.suspects.size())
                 + tx(" mod  ·  en fazla ", "  ·  tries at most: ") + std::to_string(tries_left()) + tx(" deneme", ""));
-            ImGui::Dummy(ImVec2(0, 10 * u));
-            if (ui::primary_button(h.coop ? tx("Co-op ile başlat", "Start with co-op") : launch_label(), !busy && !launch_waiting())) {
+            ImGui::Dummy(ImVec2(0, 4));
+            if (ui::primary_button(h.coop ? tx("Co-op ile başlat", "Start with co-op") : launch_label(), !busy && !launch_waiting() && !coop_updating())) {
                 h.coop ? launch_coop_clicked() : launch_clicked();
                 h.log_before = g.log.started;
                 h.stage = Playing;
@@ -290,7 +333,7 @@ void draw_crash_hunt()
         } else if (h.stage == Playing) {
             wrapped2(g.running ? tx("Oyun çalışıyor. Çökmeyi dene; oyun kapanınca sonucu soracağım.", "The game is running. Try to make it crash; I will ask for the result when it closes.")
                                : tx("Oyunun açılması bekleniyor…", "Waiting for the game to open…"));
-            ImGui::Dummy(ImVec2(0, 10 * u));
+            ImGui::Dummy(ImVec2(0, 4));
             if (!g.running && ui::button(tx("Oyun açılmadı, geri dön", "The game did not open, go back"))) {
                 h.stage = Ready;
                 save_state();
@@ -307,7 +350,7 @@ void draw_crash_hunt()
             }
             ImGui::Dummy(ImVec2(0, 4 * u));
             ImGui::TextUnformatted(tx("Bu turda oyun çöktü mü?", "Did the game crash this round?"));
-            ImGui::Dummy(ImVec2(0, 8 * u));
+            ImGui::Dummy(ImVec2(0, 4));
             bool crash_answer = false, ok_answer = false;
             if (crashed ? ui::primary_button(tx("Evet, çöktü", "Yes, it crashed")) : ui::button(tx("Evet, çöktü", "Yes, it crashed"))) {
                 crash_answer = true;
@@ -351,17 +394,30 @@ void draw_crash_hunt()
             ImGui::Dummy(ImVec2(0, 4 * u));
             wrapped2(tx("Çökme büyük olasılıkla bu moddan. Emin olmak için yalnızca bu modu açıp dene. Oyun hiçbir turda "
                      "çökmediyse sorun birden fazla modun birlikte çalışmasından da olabilir.", "The crash most likely comes from this mod. To be sure, turn on only this mod and test. If the game never crashed in any round, the problem may also be several mods running together."));
-            ImGui::Dummy(ImVec2(0, 10 * u));
+            ImGui::Dummy(ImVec2(0, 4));
             if (ui::primary_button(tx("Bu modu kapalı bırak", "Keep this mod off"), !busy)) {
-                finish(h.suspects.empty() ? "" : h.suspects.front());
-                g.message = who + tx(" kapatıldı, diğer modlar eski haline döndü.", " was turned off, the other mods are back as they were.");
-                ImGui::CloseCurrentPopup();
+                if (finish(h.suspects.empty() ? "" : h.suspects.front())) {
+                    g.message = who + tx(" kapatıldı, diğer modlar eski haline döndü.", " was turned off, the other mods are back as they were.");
+                    ImGui::CloseCurrentPopup();
+                }
             }
             ImGui::SameLine();
             if (ui::button(tx("Hepsini eski haline getir", "Restore everything"), !busy)) {
-                finish("");
-                g.message = tx("Modlar eski haline döndü.", "Mods are back as they were.");
-                ImGui::CloseCurrentPopup();
+                if (finish("")) {
+                    g.message = tx("Modlar eski haline döndü.", "Mods are back as they were.");
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+        }
+        if (h.active && !h.stuck.empty()) {
+            ImGui::Dummy(ImVec2(0, 8 * u));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::red));
+            ImGui::TextWrapped("%s", (h.stuck + tx(" eski haline döndürülemedi (dosya kilitli olabilir). Onu kullanan programı kapatıp tekrar dene.",
+                " could not be restored (a file may be locked). Close the program using it and try again.")).c_str());
+            ImGui::PopStyleColor();
+            if (ui::button(tx("Yine de aramayı bitir", "End the search anyway"), !busy)) {
+                h = Hunt();
+                save_state();
             }
         }
         ImGui::PopTextWrapPos();

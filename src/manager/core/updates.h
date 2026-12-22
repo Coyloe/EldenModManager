@@ -10,7 +10,7 @@
 namespace mgr {
 
 // This build of the manager; compared with the newest release tag of its own repository.
-inline constexpr const char* k_manager_version = "1.2.0";
+inline constexpr const char* k_manager_version = "1.3.0";
 
 struct ModSource {
     std::string repo;   // "owner/repo"
@@ -33,6 +33,7 @@ bool update_available(const ModSource& s); // a latest tag is known and differs 
 
 Sources load_sources(const fs::path& file);
 bool save_sources(const fs::path& file, const Sources& s);
+void rename_source(Sources& s, ModKind kind, const std::string& old_name, const std::string& new_name);
 
 #ifndef EMM_OFFLINE
 // Asks GitHub (blocking, a few seconds at most). Returns the tag, or "" with the reason in error (Turkish, for the user).

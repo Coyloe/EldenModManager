@@ -8,12 +8,13 @@ pub fn draw() {
         c"set_mod_backup",
         tx(c"Mod yedeği", c"Mod backup"),
         tx(
-            c"Mod klasörünü ve yükleyici ayarını tek bir zip dosyasına toplar. Oyun dosyaları ve kayıtlar dahil değildir. Geri yüklerken aynı adlı dosyaların üstüne yazılır, yedekte olmayan modlar silinmez.",
+            c"Mod klasörünü ve loader ayarını tek bir zip dosyasına toplar. Oyun dosyaları ve kayıtlar dahil değildir. Geri yüklerken aynı adlı dosyaların üstüne yazılır, yedekte olmayan modlar silinmez.",
             c"Packs the mod folder and loader settings into one zip file. Game files and saves are not included. Restoring overwrites files with the same name; mods that are not in the backup are not deleted.",
         ),
     );
     let state = ui::mod_backup_state();
     let label = if state.busy { tx(c"Çalışıyor…", c"Working…") } else { tx(c"Modları yedekle", c"Back up mods") };
+    ui::align_text_to_frame(); // the note beside the button sits on its centre line
     if ui::button_enabled(label, state.can_run) {
         ui::mod_backup_start();
     }

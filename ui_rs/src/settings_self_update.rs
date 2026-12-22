@@ -53,7 +53,7 @@ pub fn draw() {
         }
         if state.newer {
             ui::same_line();
-            if ui::primary_button(tx(c"İndirme sayfasını aç", c"Open download page")) {
+            if ui::button(tx(c"İndirme sayfasını aç", c"Open download page")) {
                 ui::self_update_open_page();
             }
         }

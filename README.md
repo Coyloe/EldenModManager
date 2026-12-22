@@ -37,6 +37,7 @@
 - Drag in a `.dll`, `.exe`, `.zip`, `.7z`, `.rar` or a folder
 - One-click on / off; removed files go to the Recycle Bin
 - Load order decides which mod wins
+- **Combine mods** merges mods that change the same game data (`regulation.bin`)
 - Search, favorites, folders, notes and **profiles**
 - Back up all mods into one zip
 

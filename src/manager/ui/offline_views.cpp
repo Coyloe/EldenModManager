@@ -83,6 +83,19 @@ void updates_poll()
 }
 
 bool mod_has_update(const mgr::ModEntry&) { return false; }
+
+void updates_rename_mod(const mgr::ModEntry& m, const std::string& new_name)
+{
+    mgr::rename_source(g_src, m.kind, m.name, new_name);
+    save_links();
+}
+
+void updates_remove_mod(const mgr::ModEntry& m)
+{
+    g_src.erase(mgr::source_key(m.kind, m.name));
+    save_links();
+}
+
 void updates_forget_status() { }
 
 void draw_update_section(const mgr::ModEntry& m)
@@ -104,6 +117,7 @@ void draw_update_section(const mgr::ModEntry& m)
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##link", tx("GitHub bağlantısı (github.com/kullanıcı/mod)", "GitHub link (github.com/user/mod)"), link, sizeof(link));
         const std::string repo = mgr::parse_github_repo(link);
+        ImGui::AlignTextToFramePadding(); // the warning beside the button sits on its centre line
         if (ui::button(tx("Bağla", "Link"), !repo.empty())) {
             g_src[key].repo = repo;
             save_links();

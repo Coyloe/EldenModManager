@@ -54,7 +54,9 @@ static DWORD WINAPI item_thread(void* param)
                 std::ifstream f(e.path());
                 f >> std::hex >> id >> std::dec >> qty;
             }
-            fs::remove(e.path(), ec);
+            if (!fs::remove(e.path(), ec)) {
+                continue; // still held by another program: given once it can be deleted, or it would be given again and again
+            }
             if (qty == 0 || qty > 999) {
                 continue;
             }

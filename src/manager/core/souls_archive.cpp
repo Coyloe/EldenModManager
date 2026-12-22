@@ -1,6 +1,8 @@
 // DCX, inflate, BND4, TPF and DDS (formats as documented by SoulsFormats; this is our own reader).
 #include "manager/core/model_core.h"
 
+#include <zstd.h>
+
 #include <cstring>
 #include <mutex>
 
@@ -314,6 +316,14 @@ std::optional<Bytes> dcx_decompress(View in, const fs::path& oodle_dll)
     if (std::memcmp(in.data() + 0x28, "DFLT", 4) == 0) {
         return inflate_zlib(data, raw);
     }
+    if (std::memcmp(in.data() + 0x28, "ZSTD", 4) == 0) {
+        Bytes out(raw);
+        const size_t n = ZSTD_decompress(out.data(), out.size(), data.data(), data.size());
+        if (ZSTD_isError(n) || n != raw) {
+            return std::nullopt;
+        }
+        return out;
+    }
     if (std::memcmp(in.data() + 0x28, "KRAK", 4) != 0) {
         return std::nullopt;
     }
@@ -428,6 +438,9 @@ std::optional<Texture> decode_dds(View dds, const fs::path& oodle_dll)
             return std::nullopt;
         }
         data = 148;
+        if (dds.size() < data) {
+            return std::nullopt;
+        }
     } else if (fourcc == cc("DXT1")) fmt = 71;
     else if (fourcc == cc("DXT3")) fmt = 74;
     else if (fourcc == cc("DXT5")) fmt = 77;

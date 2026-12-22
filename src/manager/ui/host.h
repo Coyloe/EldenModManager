@@ -16,6 +16,8 @@ struct HostApp {
     void (*frame)();    // one frame, inside ImGui::NewFrame()/Render()
     void (*drop)(const std::vector<std::wstring>&) = nullptr; // WM_DROPFILES, when the app accepts files
     void (*shutdown)() = nullptr; // after the last frame, while the D3D device still exists (release textures)
+    void (*device_lost)() = nullptr; // the graphics driver was reset: give back every D3D object; new ones come from host_device()
+    void (*background)() = nullptr;  // about once a second while minimized, when no frames are drawn; outside NewFrame()/Render()
 };
 // Initializes OLE/COM on the thread and runs until the window closes. Icon 1 of the exe is the window icon.
 int run_host(HINSTANCE inst, const HostApp& app);

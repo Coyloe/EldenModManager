@@ -2,8 +2,8 @@
 // Shared by the loader (dinput8.dll), its version resource and the manager.
 // The manager reads the loader's log through these tags: change them in both or neither.
 
-#define LOADER_VERSION_NUM 1,7,0,0
-#define LOADER_VERSION_STR "1.7.0"
+#define LOADER_VERSION_NUM 1,8,0,0
+#define LOADER_VERSION_STR "1.8.0"
 #define LOADER_PRODUCT "Elden Mod Loader"
 
 // Log lines are TAG<TAB>name[<TAB>detail]; names may contain spaces, tabs never.

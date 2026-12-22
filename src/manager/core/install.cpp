@@ -1,5 +1,8 @@
 #include "lang.h"
+#include "manager/core/regulation.h"
 #include "manager/core/manager_core.h"
+#include "manager/core/merged_mod.h"
+#include "manager/core/coop.h"
 
 #include <algorithm>
 #include <fstream>
@@ -21,6 +24,15 @@ static bool is_game_marker(const fs::directory_entry& e)
         return name == L"regulation.bin";
     }
     return std::any_of(std::begin(dirs), std::end(dirs), [&](const wchar_t* d) { return name == d; });
+}
+
+// Game folders the loader serves just as well but that say less about a package: they only decide when nothing else in
+// it does (a movie or font replacement).
+static bool is_rare_marker(const fs::directory_entry& e)
+{
+    static const wchar_t* dirs[] = { L"movie", L"movie_dlc", L"font", L"material", L"shader", L"facegen", L"cutscene", L"expression" };
+    const std::wstring name = lower(e.path().filename());
+    return e.is_directory() && std::any_of(std::begin(dirs), std::end(dirs), [&](const wchar_t* d) { return name == d; });
 }
 
 static std::vector<fs::directory_entry> entries(const fs::path& dir)
@@ -63,7 +75,7 @@ bool run_tar(const std::wstring& args)
 
 static bool extract_zip(const fs::path& zip, const fs::path& to)
 {
-    return run_tar(L"-xf \"" + zip.native() + L"\" -C \"" + to.native() + L"\"");
+    return extract_archive(zip, to);
 }
 
 // DLLs the game loads by name from its own folder (ReShade, upscalers, hook DLLs): they only work there.
@@ -177,6 +189,9 @@ std::string me3_savefile(const fs::path& root)
                     continue;
                 }
                 std::string v = line.substr(eq + 1);
+                const size_t open = v.find_first_not_of(" \t"); // a comment may follow the value
+                const bool quoted = open != std::string::npos && (v[open] == '"' || v[open] == '\'');
+                v.resize(std::min(v.size(), quoted ? v.find(v[open], open + 1) : v.find('#')));
                 std::erase_if(v, [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '"' || c == '\''; });
                 if (is_save_name(v)) {
                     return v;
@@ -187,10 +202,61 @@ std::string me3_savefile(const fs::path& root)
     return {};
 }
 
+// The game files that come with a DLL mod (game folders, regulation.bin, mod\\, loose game files at the top) become a
+// file mod of their own beside it.
+static bool stage_dll_extras(const fs::path& root, const std::vector<fs::directory_entry>& list, const fs::path& mods, InstallPlan& p)
+{
+    std::vector<fs::directory_entry> game;
+    for (const auto& e : list) {
+        if (is_game_marker(e) || folder_for(e)) {
+            game.push_back(e);
+        }
+    }
+    std::error_code ec;
+    const bool me2 = game.empty() && fs::is_directory(root / L"mod", ec);
+    if (game.empty() && !me2) {
+        return true;
+    }
+    if (p.temp.empty()) {
+        p.temp = new_temp();
+    }
+    const fs::path staged = p.temp / L"~staged";
+    fs::create_directories(staged, ec);
+    if (me2) {
+        fs::copy(root / L"mod", staged, fs::copy_options::recursive, ec);
+    }
+    for (const auto& e : game) {
+        if (ec) {
+            break;
+        }
+        const wchar_t* dir = folder_for(e);
+        const fs::path to = dir ? staged / dir : staged;
+        fs::create_directories(to, ec);
+        fs::copy(e.path(), to / e.path().filename(), fs::copy_options::recursive, ec);
+    }
+    if (ec) {
+        return false;
+    }
+    p.files_name = p.name + " files";
+    p.savefile = me3_savefile(root);
+    p.copies.push_back({ staged, mods / wide(p.files_name) });
+    return true;
+}
+
+// The user's to edit, so an update keeps theirs. A .json is often data: only one named as settings, or as its DLL.
+static bool is_settings_file(const fs::path& f, bool named_as_dll)
+{
+    const std::wstring ext = lower(f.extension()), stem = lower(f.stem());
+    if (stem == L"config_eldenring" || stem == L"desktop") { // ModEngine2's and Windows' own
+        return false;
+    }
+    return ext == L".ini" || ext == L".toml" || ext == L".cfg" || (ext == L".json" && (named_as_dll || stem == L"config" || stem == L"settings"));
+}
+
 static void plan_folder(fs::path root, std::string name, const fs::path& mods, InstallPlan& p)
 {
     // A lone top folder is a wrapper ("ModName\..."), unless it already is game structure or ME2's mod\.
-    for (auto list = entries(root); list.size() == 1 && list[0].is_directory() && !is_game_marker(list[0])
+    for (auto list = entries(root); list.size() == 1 && list[0].is_directory() && !is_game_marker(list[0]) && !is_rare_marker(list[0])
          && lower(list[0].path().filename()) != L"mod";
          list = entries(root)) {
         root = list[0].path();
@@ -222,6 +288,24 @@ static void plan_folder(fs::path root, std::string name, const fs::path& mods, I
     }
     if (!p.copies.empty()) {
         p.kind = ModKind::Dll;
+        // Settings files beside the DLL go with it; anything else that stays behind is named to the user.
+        const auto dlls = p.copies;
+        for (const auto& e : list) {
+            const fs::path f = e.path();
+            const bool taken = std::any_of(dlls.begin(), dlls.end(), [&](const auto& c) { return c.first == f; });
+            if (taken || is_loader_dll(f) || is_game_marker(e) || folder_for(e) || lower(f.filename()) == L"mod" || (e.is_regular_file() && is_note(f))) {
+                continue;
+            }
+            const bool own = std::any_of(dlls.begin(), dlls.end(), [&](const auto& c) { return lower(c.first.stem()) == lower(f.stem()); });
+            if (e.is_regular_file() && is_settings_file(f, own)) {
+                p.copies.push_back({ f, mods / f.filename() });
+            } else {
+                p.skipped.push_back(u8(f.filename().native()));
+            }
+        }
+        if (!stage_dll_extras(root, list, mods, p)) {
+            p.error = tx("Dosya kopyalanamadı.", "The file could not be copied.");
+        }
         return;
     }
     p.kind = ModKind::Files;
@@ -230,7 +314,8 @@ static void plan_folder(fs::path root, std::string name, const fs::path& mods, I
     if (p.savefile.empty() && lower(wide(name)).find(L"convergence") != std::wstring::npos) {
         p.savefile = "ER0000.cnv"; // Convergence's own save, even without its .me3 profile
     }
-    if (std::any_of(list.begin(), list.end(), is_game_marker)) {
+    if (std::any_of(list.begin(), list.end(), is_game_marker)
+        || (!fs::is_directory(root / L"mod") && std::any_of(list.begin(), list.end(), is_rare_marker))) {
         p.copies.push_back({ root, mods / wide(name) });
     } else if (fs::is_directory(root / L"mod")) {
         p.copies.push_back({ root / L"mod", mods / wide(name) });
@@ -288,13 +373,16 @@ static std::vector<fs::path> find_programs(const std::vector<std::pair<fs::path,
 }
 
 // Which installed file mods hold a file this package also brings, and whether it brings regulation.bin.
-static void find_clashes(const fs::path& mods, InstallPlan& p)
+static void find_clashes(const fs::path& mods, const std::string& name, InstallPlan& p)
 {
-    const fs::path own = mods / wide(p.name);
+    const fs::path own = mods / wide(name);
     std::vector<fs::path> files; // relative to the mod's folder
     std::error_code ec;
     for (const auto& [src, dst] : p.copies) {
-        const fs::path base = dst.lexically_relative(own);
+        if (dst != own) {
+            continue; // the DLL side of a package that has both
+        }
+        const fs::path base; // the file mod's own folder is the destination
         if (!fs::is_directory(src, ec)) {
             files.push_back(base);
             continue;
@@ -310,7 +398,7 @@ static void find_clashes(const fs::path& mods, InstallPlan& p)
     std::set<std::wstring> shared;
     for (fs::directory_iterator it(mods, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code e2;
-        if (!it->is_directory(e2) || lower(it->path().filename()) == lower(wide(p.name))) {
+        if (!it->is_directory(e2) || is_install_leftover(it->path()) || lower(it->path().filename()) == lower(wide(name))) {
             continue;
         }
         bool clashes = false;
@@ -326,6 +414,8 @@ static void find_clashes(const fs::path& mods, InstallPlan& p)
     }
     p.clash_files = shared.size();
 }
+
+static bool disabled_twin(const fs::path& p, const fs::path& fresh);
 
 InstallPlan plan_install(const fs::path& game_dir, const fs::path& input)
 {
@@ -363,11 +453,31 @@ InstallPlan plan_install(const fs::path& game_dir, const fs::path& input)
             p.temp.clear();
             plan_game_folder({ fs::directory_entry(input) }, u8(input.stem().native()), game_dir, p);
         }
+    } else if (fs::is_regular_file(input, ec) && ext == L".bin") {
+        // A regulation.bin on its own, as some mods are shared: it gets a mod folder of its own.
+        std::string error;
+        if (!read_regulation(input, error)) {
+            p.error = error;
+            return p;
+        }
+        // Named after its folder; a renamed file ("easy mode.bin") names itself.
+        const fs::path own = lower(input.stem()) == L"regulation" ? input.parent_path().filename() : input.stem();
+        p.kind = ModKind::Files;
+        p.name = own.empty() ? std::string("regulation") : u8(own.native());
+        p.temp = new_temp();
+        fs::create_directories(p.temp, ec);
+        if (!ec) {
+            fs::copy_file(input, p.temp / L"regulation.bin", ec);
+        }
+        if (ec) {
+            p.error = tx("Dosya kopyalanamadı.", "The file could not be copied.");
+        }
+        p.copies.push_back({ p.temp, mods / wide(p.name) });
     } else if (fs::is_directory(input, ec)) {
         plan_folder(input, u8(input.filename().native()), mods, p);
         p.source = input;
     } else {
-        p.error = tx("Desteklenmeyen dosya: .dll, .exe, .zip, .7z, .rar veya klasör kurulur.", "Unsupported file: you can install a .dll, .exe, .zip, .7z, .rar or a folder.");
+        p.error = tx("Desteklenmeyen dosya: .dll, .exe, .zip, .7z, .rar, regulation.bin veya klasör kurulur.", "Unsupported file: you can install a .dll, .exe, .zip, .7z, .rar, regulation.bin or a folder.");
     }
 
     for (const auto& [src, dst] : p.copies) {
@@ -382,11 +492,26 @@ InstallPlan plan_install(const fs::path& game_dir, const fs::path& input)
         p.copies.clear();
         return p;
     }
-    p.programs = find_programs(p.copies);
-    if (p.kind == ModKind::Files && !p.game_folder) {
-        find_clashes(mods, p);
+    // "Merged regulation" is the app's own mod: a shared copy of one is added beside it, not over it.
+    if (p.kind == ModKind::Files && !p.game_folder && _stricmp(p.name.c_str(), k_merged_name) == 0) {
+        const fs::path taken = mods / wide(p.name);
+        p.name += " (2)";
+        for (auto& [src, dst] : p.copies) {
+            if (_wcsicmp(dst.c_str(), taken.c_str()) == 0) {
+                dst = mods / wide(p.name);
+            }
+        }
     }
-    p.exists = std::any_of(p.copies.begin(), p.copies.end(), [](const auto& c) { return fs::exists(c.second); });
+    p.programs = find_programs(p.copies);
+    if (!p.files_name.empty()) {
+        find_clashes(mods, p.files_name, p);
+    } else if (p.kind == ModKind::Files && !p.game_folder) {
+        find_clashes(mods, p.name, p);
+    }
+    p.exists = std::any_of(p.copies.begin(), p.copies.end(), [&](const auto& c) {
+        const bool kept = p.kind == ModKind::Dll && !p.game_folder && fs::is_regular_file(c.first) && lower(c.second.extension()) != L".dll";
+        return !kept && (fs::exists(c.second) || (p.game_folder && disabled_twin(c.second, c.first)));
+    });
     return p;
 }
 
@@ -398,6 +523,118 @@ void discard_install(const InstallPlan& p)
     }
 }
 
+static fs::path disabled_path(const fs::path& p) { return p.native() + L".disabled"; }
+
+// p.disabled is the same mod switched off, not another mod that happened to use the name (two dxgi.dll mods): a folder,
+// Seamless Co-op's launcher, or a program with the same product name as the new file.
+static bool disabled_twin(const fs::path& p, const fs::path& fresh)
+{
+    std::error_code ec;
+    const fs::path off = disabled_path(p);
+    if (!fs::exists(off, ec) || fs::is_directory(off, ec) != fs::is_directory(fresh, ec)) {
+        return false;
+    }
+    if (fs::is_directory(off, ec) || lower(p.filename()) == L"ersc_launcher.exe") {
+        return true;
+    }
+    const auto a = read_file_version(off), b = read_file_version(fresh);
+    return a && b && !a->product.empty() && a->product == b->product;
+}
+
+std::vector<fs::path> wake_disabled(const std::vector<fs::path>& files)
+{
+    std::vector<fs::path> woken;
+    for (const auto& f : files) {
+        std::error_code ec;
+        if (!fs::exists(f, ec) && fs::exists(disabled_path(f), ec) && MoveFileExW(disabled_path(f).c_str(), f.c_str(), 0)) {
+            woken.push_back(f);
+        }
+    }
+    return woken;
+}
+
+void sleep_again(const std::vector<fs::path>& woken)
+{
+    for (const auto& f : woken) {
+        MoveFileExW(f.c_str(), disabled_path(f).c_str(), 0);
+    }
+}
+
+void drop_disabled(const std::vector<fs::path>& files)
+{
+    for (const auto& f : files) {
+        std::error_code ec;
+        if (fs::exists(f, ec)) {
+            fs::remove_all(disabled_path(f), ec);
+        }
+    }
+}
+
+// A package going into the game folder is laid over what is there, as by hand: other files stay, and so do the user's
+// settings files. Co-op's settings keep the user's values inside the package's new file.
+static void lay_over(const fs::path& src, const fs::path& dst, const fs::path& fresh, std::error_code& ec)
+{
+    constexpr auto k_over = fs::copy_options::recursive | fs::copy_options::overwrite_existing;
+    std::error_code e2;
+    const bool dir = fs::is_directory(src, e2);
+    if (dir && fs::is_directory(dst, e2)) {
+        fs::copy(dst, fresh, k_over, ec);
+    }
+    if (ec) {
+        return;
+    }
+    fs::copy(src, fresh, k_over, ec);
+    // A mod that is switched off has its folder renamed: its settings are still the user's.
+    const fs::path had = fs::exists(dst, e2) ? dst : fs::path(dst.native() + L".disabled");
+    const auto keep = [&](const fs::path& rel) {
+        const fs::path mine = rel.empty() ? had : had / rel, to = rel.empty() ? fresh : fresh / rel;
+        const std::wstring ext = lower(to.extension() == L".emm-new" ? dst.extension() : to.extension());
+        const bool json = ext == L".json" && is_settings_file(rel.empty() ? dst : rel, rel.empty() || lower(rel.stem()) == lower(dst.filename()));
+        if (ec || (ext != L".ini" && ext != L".toml" && ext != L".cfg" && !json) || !fs::is_regular_file(mine, e2)) {
+            return;
+        }
+        if (lower(dst.filename() / rel).ends_with(L"ersc_settings.ini")) {
+            const auto read = [](const fs::path& f) {
+                std::ifstream in(f, std::ios::binary);
+                return std::string((std::istreambuf_iterator<char>(in)), {});
+            };
+            const std::string text = apply_coop_settings(read(to), parse_coop_settings(read(mine)));
+            std::ofstream out(to, std::ios::binary | std::ios::trunc);
+            out << text;
+            if (!out.flush()) {
+                ec = std::make_error_code(std::errc::io_error);
+            }
+        } else {
+            fs::copy_file(mine, to, fs::copy_options::overwrite_existing, ec);
+        }
+    };
+    if (!dir) {
+        keep({});
+        return;
+    }
+    for (fs::recursive_directory_iterator it(src, e2), end; !ec && !e2 && it != end; it.increment(e2)) {
+        keep(it->path().lexically_relative(src));
+    }
+}
+
+static void restore_old(const fs::path& dst)
+{
+    std::error_code ec;
+    const fs::path old = dst.native() + L".emm-old";
+    if (!fs::exists(dst, ec) && !ec && fs::exists(old, ec)) {
+        fs::rename(old, dst, ec);
+    }
+}
+
+void restore_cut_installs(const fs::path& game_dir)
+{
+    for (const auto& e : entries(game_dir / L"mods")) {
+        if (lower(e.path().extension()) == L".emm-old") {
+            restore_old(fs::path(e.path()).replace_extension());
+        }
+    }
+}
+
 bool run_install(const fs::path& game_dir, const InstallPlan& p, const fs::path& previews_dir)
 {
     if (!p.error.empty()) {
@@ -406,11 +643,80 @@ bool run_install(const fs::path& game_dir, const InstallPlan& p, const fs::path&
     bool ok = true;
     std::error_code ec;
     fs::create_directories(game_dir / L"mods", ec);
+    // All new files are copied beside their targets first and swapped in only when every copy worked:
+    // a failed update leaves the installed mod as it was.
+    std::vector<fs::path> twins;
     for (const auto& [src, dst] : p.copies) {
-        fs::remove_all(dst, ec);
-        ok = ok && !ec;
-        fs::copy(src, dst, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
-        ok = ok && !ec;
+        if (p.game_folder && disabled_twin(dst, src)) {
+            twins.push_back(dst);
+        }
+    }
+    const auto woken = wake_disabled(twins);
+    ok = std::all_of(twins.begin(), twins.end(), [&](const fs::path& f) { return fs::exists(f, ec); }); // one is locked: change nothing
+    const auto beside = [](const fs::path& dst, const wchar_t* suffix) { return fs::path(dst.native() + suffix); };
+    for (const auto& [src, dst] : p.copies) {
+        if (!ok) {
+            break;
+        }
+        restore_old(dst); // else the only copy left of the installed mod would be deleted below
+        const fs::path fresh = beside(dst, L".emm-new");
+        fs::remove_all(fresh, ec); // left over from an install that was cut off
+        // A DLL mod's folder holds its settings too; a file mod is only game files, and an old one left there would load.
+        if (p.game_folder || (p.kind == ModKind::Dll && (p.files_name.empty() || dst != game_dir / L"mods" / wide(p.files_name)))) {
+            lay_over(src, dst, fresh, ec);
+        } else {
+            fs::copy(src, fresh, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+        }
+        if (ec) {
+            ok = false;
+            break;
+        }
+    }
+    size_t swapped = 0;
+    std::vector<bool> had(p.copies.size(), false);
+    for (; ok && swapped < p.copies.size(); ++swapped) {
+        const fs::path& dst = p.copies[swapped].second;
+        const fs::path old = beside(dst, L".emm-old");
+        fs::remove_all(old, ec);
+        had[swapped] = fs::exists(dst, ec);
+        if (had[swapped]) {
+            fs::rename(dst, old, ec);
+            if (ec) {
+                ok = false;
+                break;
+            }
+        }
+        fs::rename(beside(dst, L".emm-new"), dst, ec);
+        if (ec) {
+            if (had[swapped]) {
+                fs::rename(old, dst, ec);
+            }
+            ok = false;
+            break;
+        }
+    }
+    // A shared copy of a merged mod is an ordinary mod here: without its record the app never takes it for its own.
+    for (size_t i = 0; ok && i < p.copies.size(); ++i) {
+        fs::remove(p.copies[i].second / L"merge_info.txt", ec);
+        fs::remove(p.copies[i].second / L"merge_info.txt.new", ec);
+    }
+    for (size_t i = 0; i < p.copies.size(); ++i) {
+        const fs::path& dst = p.copies[i].second;
+        if (!ok && i < swapped) { // put back what was already swapped
+            fs::remove_all(dst, ec);
+            if (had[i]) {
+                fs::rename(beside(dst, L".emm-old"), dst, ec);
+            }
+        }
+        if (ok) {
+            fs::remove_all(beside(dst, L".emm-old"), ec);
+        }
+        fs::remove_all(beside(dst, L".emm-new"), ec);
+    }
+    if (ok) {
+        drop_disabled(twins);
+    } else {
+        sleep_again(woken);
     }
     if (p.game_folder) { // not a loader mod: nothing to enable in the config
         discard_install(p);
@@ -429,10 +735,22 @@ bool run_install(const fs::path& game_dir, const InstallPlan& p, const fs::path&
         return false;
     }
     // A new mod can still be off: missing from an existing [files] list, or a leftover [disabled] entry.
-    const auto mods = scan_mods(game_dir, read_ini(game_dir / L"mod_loader_config.ini"), SessionLog {});
-    auto it = std::find_if(mods.begin(), mods.end(), [&](const ModEntry& m) { return m.kind == p.kind && m.name == p.name; });
-    const bool on = it != mods.end() && (it->enabled || set_enabled(game_dir, *it, true));
-    return on && (p.savefile.empty() || set_savefile(game_dir, p.name, p.savefile));
+    const auto enable = [&](ModKind kind, const std::string& name) {
+        const auto mods = scan_mods(game_dir, read_ini(game_dir / L"mod_loader_config.ini"), SessionLog {});
+        auto it = std::find_if(mods.begin(), mods.end(), [&](const ModEntry& m) { return m.kind == kind && m.name == name; });
+        return it != mods.end() && (it->enabled || set_enabled(game_dir, *it, true));
+    };
+    bool on = enable(p.kind, p.name);
+    for (const auto& [src, dst] : p.copies) { // a package can hold several DLL mods
+        if (p.kind == ModKind::Dll && lower(dst.extension()) == L".dll" && fs::is_regular_file(dst, ec)) {
+            on = enable(ModKind::Dll, u8(dst.stem().native())) && on;
+        }
+    }
+    if (!p.files_name.empty()) {
+        on = enable(ModKind::Files, p.files_name) && on;
+    }
+    const std::string& files = p.files_name.empty() ? p.name : p.files_name;
+    return on && (p.savefile.empty() || set_savefile(game_dir, files, p.savefile));
 }
 
 } // namespace mgr

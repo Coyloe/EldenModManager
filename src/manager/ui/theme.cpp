@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <utility>
+#include <vector>
 #include <windows.h>
 
 namespace ui {
@@ -16,6 +17,37 @@ namespace ui {
 static ImVec4 v4(ImU32 c)
 {
     return ImGui::ColorConvertU32ToFloat4(c);
+}
+
+static std::vector<const ImGuiWindow*> g_framed; // popups that drew their own frame this frame
+
+static void window_frame(ImGuiWindow* w)
+{
+    ImDrawList* dl = w->DrawList;
+    const ImVec2 p1(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
+    dl->PushTextureID(ImGui::GetIO().Fonts->TexID);
+    dl->PushClipRect(w->Pos, p1, false);
+    frame_box(dl, w->Pos, p1, 1.0f, 0.55f, false);
+    dl->PopClipRect();
+    dl->PopTextureID();
+}
+
+static void frame_popups(ImGuiContext* ctx, ImGuiContextHook*)
+{
+    for (ImGuiWindow* w : ctx->Windows) {
+        if ((w->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip)) && w->Active && !w->Hidden
+            && std::find(g_framed.begin(), g_framed.end(), w) == g_framed.end()) {
+            window_frame(w);
+        }
+    }
+    g_framed.clear();
+}
+
+void frame_window()
+{
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    window_frame(w);
+    g_framed.push_back(w);
 }
 
 void gradient_rect(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 top, ImU32 bottom, float rounding)
@@ -73,10 +105,10 @@ void apply_theme(float scale)
     c[ImGuiCol_Border] = v4(with_alpha(col::frame, 0.55f));
     c[ImGuiCol_Text] = v4(col::text);
     c[ImGuiCol_TextDisabled] = v4(col::text2);
-    c[ImGuiCol_Button] = v4(col::control); // stock ImGui buttons (combo arrows); ours draw glass
+    c[ImGuiCol_Button] = v4(col::control); // stock ImGui buttons; ours draw their own
     c[ImGuiCol_ButtonHovered] = v4(col::control_hot);
     c[ImGuiCol_ButtonActive] = v4(col::control_hot);
-    c[ImGuiCol_FrameBg] = v4(IM_COL32(0x15, 0x10, 0x0B, 255));
+    c[ImGuiCol_FrameBg] = v4(col::field);
     c[ImGuiCol_FrameBgHovered] = v4(col::control_hot);
     c[ImGuiCol_FrameBgActive] = v4(col::control_hot);
     c[ImGuiCol_Header] = ImVec4(0, 0, 0, 0); // list rows paint their own selection
@@ -118,6 +150,15 @@ void apply_theme(float scale)
     s.ScrollbarSize = 10;
     s.DisabledAlpha = 0.4f;
     s.ScaleAllSizes(scale);
+
+    static const ImGuiContext* hooked = nullptr;
+    if (hooked != ImGui::GetCurrentContext()) {
+        hooked = ImGui::GetCurrentContext();
+        ImGuiContextHook hook;
+        hook.Type = ImGuiContextHookType_EndFramePre;
+        hook.Callback = frame_popups;
+        ImGui::AddContextHook(ImGui::GetCurrentContext(), &hook);
+    }
 }
 
 static float g_next_width = 0; // set_next_button_width: the next button's width (0: fit the label)
@@ -137,13 +178,15 @@ static bool flat_button(const char* label, bool enabled, bool primary, ImU32 tex
     g_next_width = 0;
     const ImVec2 pos0 = ImGui::GetCursorScreenPos();
     ImGui::BeginDisabled(!enabled);
+    // InvisibleButton records no text baseline: without this, text on the same line sits higher than the button's label.
+    ImGuiWindow* const window = ImGui::GetCurrentWindow();
+    window->DC.CurrLineTextBaseOffset = ImMax(window->DC.CurrLineTextBaseOffset, pad.y);
     const bool clicked = ImGui::InvisibleButton(label, size);
     const bool hot = ImGui::IsItemHovered() && enabled;
     const bool held = ImGui::IsItemActive() && enabled;
     ImGui::EndDisabled();
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float a = enabled ? 1.0f : 0.45f;
     const float h = ease(ImGui::GetItemID() + 3, hot ? 1.0f : 0.0f, 25.0f, false); // hover light, 120 ms
     const float press = ease(ImGui::GetItemID() + 5, held ? 1.0f : 0.0f, 40.0f); // squish, ~80 ms; a disabled button never holds
     // Pressed: the face shrinks about 1px on each side and the label sits 1px lower; layout is untouched.
@@ -152,39 +195,54 @@ static bool flat_button(const char* label, bool enabled, bool primary, ImU32 tex
     const ImVec2 p1 = pos0 + size - ImVec2(inset, inset);
     const float cut = std::floor(ImGui::GetFontSize() * 0.22f);
     const bool danger = !primary && text == col::red;
-    if (primary) {
-        glow(dl, pos, p1, col::accent, enabled ? (0.25f + 0.75f * h) * (1.0f - 0.5f * press) : 0.0f, 0);
+    if (!enabled) { // unlit whatever its kind: a dim frame, and grey text that can still be read
+        const ImU32 tint = primary ? col::accent : danger ? col::red : col::frame;
+        chamfer_rect(dl, pos, p1, cut, col::card_top, with_alpha(tint, 0.35f));
+        text = danger ? mix(col::text2, col::red, 0.4f) : col::text2;
+    } else if (primary) {
+        glow(dl, pos, p1, col::accent, (0.25f + 0.75f * h) * (1.0f - 0.5f * press), 0);
         const ImU32 mid = held ? col::accent_press : mix(col::accent, col::accent_hot, 0.3f + 0.7f * h);
         const ImU32 edge = held ? col::accent_press : mix(col::accent_press, col::accent, 0.5f + 0.5f * h);
         const float cx = (pos.x + p1.x) * 0.5f;
-        dl->AddRectFilledMultiColor(pos, ImVec2(cx, p1.y), with_alpha(edge, a), with_alpha(mid, a), with_alpha(mid, a), with_alpha(edge, a));
-        dl->AddRectFilledMultiColor(ImVec2(cx, pos.y), p1, with_alpha(mid, a), with_alpha(edge, a), with_alpha(edge, a), with_alpha(mid, a));
-        if (enabled && animations) { // a slow glint crosses the face every five seconds, and again on hover
+        // Cut corners like every other button; two halves, brightest where they meet.
+        const ImVec2 left[6] = { ImVec2(pos.x + cut, pos.y), ImVec2(cx, pos.y), ImVec2(cx, p1.y), ImVec2(pos.x + cut, p1.y), ImVec2(pos.x, p1.y - cut), ImVec2(pos.x, pos.y + cut) };
+        const ImVec2 right[6] = { ImVec2(cx, pos.y), ImVec2(p1.x - cut, pos.y), ImVec2(p1.x, pos.y + cut), ImVec2(p1.x, p1.y - cut), ImVec2(p1.x - cut, p1.y), ImVec2(cx, p1.y) };
+        const ImDrawListFlags flags = dl->Flags;
+        dl->Flags &= ~ImDrawListFlags_AntiAliasedFill; // no soft seam in the middle; the frame below smooths the outside
+        const int first = dl->VtxBuffer.Size;
+        dl->AddConvexPolyFilled(left, 6, mid);
+        dl->AddConvexPolyFilled(right, 6, mid);
+        for (int i = first; i < dl->VtxBuffer.Size; ++i) {
+            ImDrawVert& v = dl->VtxBuffer[i];
+            v.col = mix(mid, edge, ImClamp(std::fabs(v.pos.x - cx) / ImMax(1.0f, cx - pos.x), 0.0f, 1.0f));
+        }
+        dl->Flags = flags;
+        if (animations) { // a slow glint crosses the face every five seconds, and again on hover
             const float cyc = std::fmod((float)ImGui::GetTime() + (float)(ImGui::GetItemID() & 7) * 0.7f, 5.0f);
             const float ph = hot ? std::fmod((float)ImGui::GetTime() * 1.6f, 1.6f) : cyc / 1.1f;
             if (ph >= 0.0f && ph <= 1.0f) {
                 const float bw = (p1.x - pos.x) * 0.22f, sl = (p1.y - pos.y) * 0.6f;
                 const float x0 = pos.x - bw * 2 + ((p1.x - pos.x) + bw * 4) * ph;
                 const float fall = std::sin(ph * 3.14159f);
-                dl->PushClipRect(pos, p1, true);
+                dl->PushClipRect(ImVec2(pos.x + cut, pos.y), ImVec2(p1.x - cut, p1.y), true); // off the cut corners
                 const ImVec2 quad[4] = { ImVec2(x0 + sl, pos.y), ImVec2(x0 + sl + bw, pos.y), ImVec2(x0 + bw, p1.y), ImVec2(x0, p1.y) };
                 dl->AddConvexPolyFilled(quad, 4,
-                    with_alpha(IM_COL32(255, 244, 210, 255), 0.30f * fall * a));
+                    with_alpha(IM_COL32(255, 244, 210, 255), 0.30f * fall));
                 dl->PopClipRect();
             }
         }
-        dl->AddLine(ImVec2(pos.x, pos.y + 0.5f), ImVec2(p1.x, pos.y + 0.5f), with_alpha(col::gold, 0.55f * a)); // bright top edge
-        dl->AddRect(pos, p1, with_alpha(col::gold, 0.65f * a));
+        dl->AddLine(ImVec2(pos.x + cut, pos.y + 0.5f), ImVec2(p1.x - cut, pos.y + 0.5f), with_alpha(col::gold, 0.55f)); // bright top edge
+        chamfer_rect(dl, pos, p1, cut, 0, with_alpha(col::gold, 0.65f));
         text = col::accent_ink;
     } else if (danger) {
-        chamfer_rect(dl, pos, p1, cut, with_alpha(col::red, (held ? 0.24f : 0.08f + 0.12f * h) * a), with_alpha(col::red, (0.40f + 0.35f * h) * a));
+        chamfer_rect(dl, pos, p1, cut, with_alpha(col::red, held ? 0.24f : 0.08f + 0.12f * h), with_alpha(col::red, 0.40f + 0.35f * h));
     } else {
         const ImU32 fill = held ? col::control_press : mix(col::card_top, col::control_hot, h);
-        chamfer_rect(dl, pos, p1, cut, with_alpha(fill, a), with_alpha(mix(col::frame, col::accent, h), (0.70f + 0.30f * h) * a));
+        chamfer_rect(dl, pos, p1, cut, fill, with_alpha(mix(col::frame, col::accent, h), 0.70f + 0.30f * h));
         text = mix(col::text, col::gold, h);
         if (h > 0.01f) { // a gold line grows out from the middle of the bottom edge
             const float mid = (pos.x + p1.x) * 0.5f, hw = (p1.x - pos.x) * 0.5f * h;
-            dl->AddRectFilled(ImVec2(mid - hw, p1.y - 1.5f), ImVec2(mid + hw, p1.y), with_alpha(col::accent, 0.9f * a));
+            dl->AddRectFilled(ImVec2(mid - hw, p1.y - 1.5f), ImVec2(mid + hw, p1.y), with_alpha(col::accent, 0.9f));
         }
     }
     // Click: a soft ring spreads from where the pointer pressed, inside the face, and fades (420 ms).
@@ -202,12 +260,12 @@ static bool flat_button(const char* label, bool enabled, bool primary, ImU32 tex
         const ImVec2 c(pos0.x + store->GetFloat(rid + 61, 0), pos0.y + store->GetFloat(rid + 62, 0));
         const ImU32 tint = primary ? IM_COL32(255, 246, 215, 255) : col::accent_hot;
         dl->PushClipRect(pos, p1, true);
-        dl->AddCircleFilled(c, size.x * 0.6f * out + 4, with_alpha(tint, (primary ? 0.22f : 0.16f) * fade * a), 32);
-        dl->AddCircle(c, size.x * 0.6f * out + 4, with_alpha(tint, 0.55f * fade * a), 32, 1.5f);
+        dl->AddCircleFilled(c, size.x * 0.6f * out + 4, with_alpha(tint, (primary ? 0.22f : 0.16f) * fade), 32);
+        dl->AddCircle(c, size.x * 0.6f * out + 4, with_alpha(tint, 0.55f * fade), 32, 1.5f);
         dl->PopClipRect();
     }
     const ImVec2 tp(std::floor(pos0.x + (size.x - ts.x) * 0.5f), pos0.y + pad.y + std::floor(press + 0.5f));
-    dl->AddText(tp, with_alpha(text, a), label, ImGui::FindRenderedTextEnd(label));
+    dl->AddText(tp, text, label, ImGui::FindRenderedTextEnd(label));
     return clicked && enabled;
 }
 
@@ -224,6 +282,21 @@ bool button(const char* label, bool enabled)
 bool danger_button(const char* label, bool enabled)
 {
     return flat_button(label, enabled, false, col::red);
+}
+
+bool cancel_button(const char* label)
+{
+    const bool clicked = button(label);
+    return clicked || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+}
+
+bool arrow_button(const char* id, bool up, bool enabled)
+{
+    set_next_button_width(ImGui::GetFrameHeight());
+    const bool clicked = button(id, enabled);
+    const ImVec2 c = (ImGui::GetItemRectMin() + ImGui::GetItemRectMax()) * 0.5f;
+    chevron(ImGui::GetWindowDrawList(), c, ImGui::GetFontSize() * 0.28f, up ? -1.5707963f : 1.5707963f, with_alpha(enabled ? col::text : col::text2, enabled ? 1.0f : 0.5f));
+    return clicked;
 }
 
 // The app's own switch and Windows "Show animations" (Settings > Accessibility > Visual effects), read once per frame.
@@ -519,6 +592,12 @@ static void center_in_column(float w)
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::fmax(0.0f, std::floor((ImGui::GetContentRegionAvail().x - w) * 0.5f)));
 }
 
+float pill_width(const char* text)
+{
+    ImFont* f = small_font();
+    return f->CalcTextSizeA(f->FontSize, FLT_MAX, 0, text).x + f->FontSize * 1.2f;
+}
+
 void pill(const char* text, Tone tone, bool centered)
 {
     ImGui::PushFont(small_font());
@@ -533,6 +612,8 @@ void pill(const char* text, Tone tone, bool centered)
     const float line = ImGui::GetFrameHeight();
     const ImVec2 pos = ImGui::GetCursorScreenPos();
     const ImVec2 at(pos.x, std::floor(pos.y + (line - size.y) * 0.5f));
+    ImGuiWindow* const window = ImGui::GetCurrentWindow(); // text on the same line sits level with the tag, as with buttons
+    window->DC.CurrLineTextBaseOffset = ImMax(window->DC.CurrLineTextBaseOffset, ImGui::GetStyle().FramePadding.y);
     ImGui::Dummy(ImVec2(size.x, line));
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float fade = ImGui::GetStyle().Alpha; // a faded row fades its tags too
@@ -568,6 +649,15 @@ static float badge_width(int n, char* buf, size_t len)
     return std::fmax(ts + f->FontSize * 0.8f, f->FontSize * 1.35f);
 }
 
+static float tab_bar() { return std::fmax(2.0f, std::floor(ImGui::GetFontSize() * 0.18f)); }
+
+float segmented_height() { return ImGui::GetFrameHeight() * 1.2f; }
+
+float beside_tabs_y()
+{
+    return std::floor((segmented_height() - tab_bar() - ImGui::GetFontSize()) * 0.5f) - ImGui::GetStyle().FramePadding.y;
+}
+
 bool segmented(const char* id, int* current, const char* const* labels, int count, const int* badges)
 {
     ImGui::PushID(id);
@@ -579,8 +669,8 @@ bool segmented(const char* id, int* current, const char* const* labels, int coun
         const float bw = badges ? badge_width(badges[i], buf, sizeof(buf)) : 0;
         seg_w = std::fmax(seg_w, ImGui::CalcTextSize(labels[i]).x + (bw > 0 ? gap + bw : 0) + s.FramePadding.x * 2.4f);
     }
-    const float h = ImGui::GetFrameHeight() * 1.2f;
-    const float bar = std::fmax(2.0f, std::floor(ImGui::GetFontSize() * 0.18f));
+    const float h = segmented_height();
+    const float bar = tab_bar();
     const ImVec2 pos = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float total = seg_w * count;
@@ -656,8 +746,10 @@ void begin_card(const char* id, ImVec2 size, bool auto_height)
 {
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * fade_in(ImGui::GetID(id) + 9));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, v4(with_alpha(col::card, 0.90f)));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
+    const ImVec4 border = ImGui::GetStyleColorVec4(ImGuiCol_Border);
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0)); // the card's own frame is drawn by end_card
     begin_child(id, size, auto_height);
+    ImGui::PushStyleColor(ImGuiCol_Border, border); // the fields inside keep theirs
 }
 
 void end_card()
@@ -671,6 +763,7 @@ void end_card()
     frame_box(dl, p0, p1, ImGui::GetStyle().Alpha, 0.45f * near_k, false);
     cursor_light(dl, p0, p1, near_k * ImGui::GetStyle().Alpha);
     dl->PopClipRect();
+    ImGui::PopStyleColor();
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);

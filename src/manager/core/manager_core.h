@@ -11,6 +11,13 @@ namespace mgr {
 // Runs Windows' own tar.exe with these arguments; false on failure or after 10 minutes (the process is then killed).
 bool run_tar(const std::wstring& args);
 
+// --- archive.cpp ---
+// Unpacks a zip, 7z or rar into an existing folder, whatever letters its names have. An entry that would land outside
+// the folder fails the whole archive.
+bool extract_archive(const fs::path& archive, const fs::path& to);
+// Packs these files and folders of base into a new zip.
+bool pack_zip(const fs::path& base, const std::vector<std::wstring>& names, const fs::path& zip);
+
 // --- game.cpp ---
 // "path" values of Steam's libraryfolders.vdf, unescaped.
 std::vector<fs::path> parse_steam_libraries(std::string_view vdf);
@@ -121,6 +128,7 @@ struct InstallPlan {
     bool exists = false;  // a destination is already there: ask before overwriting
     fs::path temp;        // extracted .zip; run_install / discard_install delete it
     fs::path source;      // folder searched for a preview image: the input folder or the extracted zip; empty for a .dll
+    std::string files_name; // a package with a DLL and game files: the file mod its game files become
     bool game_folder = false; // copies go beside eldenring.exe (programs, launcher packs, proxy DLLs): "Harici Modlar"
     std::string savefile; // a me3 package's own save file ("ER0000.cnv"): written to [savefile] so the loader uses it
     // Programs and scripts among what would be copied (.exe, .bat, .ps1...): shown to the user before installing.
@@ -129,6 +137,7 @@ struct InstallPlan {
     bool own_regulation = false;         // brings its own regulation.bin
     std::vector<std::string> clash_mods; // file mods holding one of the same files
     size_t clash_files = 0;
+    std::vector<std::string> skipped; // DLL packages: what lies beside the DLL and is not copied, for the user to know
 };
 // The savefile of the first .me3 profile in root or root\me3 that names a valid one, "" if none.
 std::string me3_savefile(const fs::path& root);
@@ -137,6 +146,8 @@ InstallPlan plan_install(const fs::path& game_dir, const fs::path& input);
 // Replaces existing destinations, copies, deletes the temp folder and makes sure the mod is enabled.
 // With previews_dir: also saves the package's image as the mod's preview, unless it already has one.
 bool run_install(const fs::path& game_dir, const InstallPlan& plan, const fs::path& previews_dir = {});
+// An install cut off between its two renames leaves a mod only as "X.emm-old": it gets its name back.
+void restore_cut_installs(const fs::path& game_dir);
 
 // --- preview.cpp --- mod preview images (spec/SPEC-delta-v4.md §2), decoded and written with WIC
 struct Image {
@@ -153,6 +164,12 @@ fs::path preview_path(const fs::path& previews_dir, const std::string& mod_name)
 std::optional<fs::path> pick_preview_image(const fs::path& root);
 bool remove_preview(const fs::path& previews_dir, const std::string& mod_name, bool to_recycle_bin);
 void discard_install(const InstallPlan& plan);
+// An update of a game folder mod that is switched off (X.disabled): its files are renamed back first, so the new ones
+// replace them. Returns what was renamed; sleep_again undoes it when the update fails.
+std::vector<fs::path> wake_disabled(const std::vector<fs::path>& files);
+void sleep_again(const std::vector<fs::path>& woken);
+// Deletes the X.disabled copies left beside files that are now there again.
+void drop_disabled(const std::vector<fs::path>& files);
 
 // --- external.cpp --- mods in the game folder that this manager did not install (spec/SPEC-delta-v2.md)
 enum class ExternalKind { Tool, Library, UnknownDll, Executable, ModEngine2 };
@@ -184,6 +201,10 @@ EacStatus eac_state(const fs::path& game_dir);
 // All or nothing: on any failure every step already done is undone. Returns "" or the reason it did not happen.
 // Turning EAC on also disables our loader (dinput8.dll -> .disabled); other DLL mods are the caller's job.
 std::string set_eac(const fs::path& game_dir, bool on, const fs::path& stub);
+// EAC on while our loader is still in place (Steam put the real launcher back, or the loader was copied in by hand).
+bool loader_active_under_eac(const fs::path& game_dir);
+// Switches our loader off for that case. "" or why it is still on.
+std::string turn_loader_off(const fs::path& game_dir);
 
 // --- conflicts.cpp ---
 // Normalized relative path -> enabled file mods holding it, winner (highest priority) first. Only paths in 2+ mods.
@@ -203,7 +224,9 @@ std::string equipment_name(const fs::path& file);
 std::string part_slots(const ModEntry& mod);
 
 // --- config.cpp --- (all edit game_dir\mod_loader_config.ini, keeping comments and untouched sections)
-// Replaces the key lines of one section; comment lines stay; a missing section is appended.
+// Temp file + rename: when anything goes wrong the old file stays as it was. False then.
+bool write_text(const fs::path& file, const std::string& text);
+// Replaces the key lines of one section; comment lines stay; a missing section is appended, a repeated one joined.
 std::string set_section_lines(std::string_view ini_text, const std::string& section, const std::vector<std::string>& lines);
 bool set_enabled(const fs::path& game_dir, const ModEntry& mod, bool enabled);
 // Sets one "key = value" line of a section (value "" = a bare name); nullopt removes it. Keys match ignoring case.

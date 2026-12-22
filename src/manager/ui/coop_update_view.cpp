@@ -88,7 +88,7 @@ std::string date_text(long long unix)
     SYSTEMTIME t {};
     FileTimeToSystemTime(&ft, &t);
     char text[16];
-    snprintf(text, sizeof text, "%02u.%02u.%04u", t.wDay, t.wMonth, t.wYear);
+    snprintf(text, sizeof text, "%04u-%02u-%02u", t.wYear, t.wMonth, t.wDay);
     return text;
 }
 
@@ -121,9 +121,7 @@ void draw_progress()
         snprintf(text, sizeof text, tx("Mod kuruluyor: %s  %%%d", "Installing the mod: %s  %d%%"), steps[step], (int)(done * 100));
     }
     ImGui::TextUnformatted(text);
-    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ui::col::accent);
-    ImGui::ProgressBar(done, ImVec2(-FLT_MIN, ImGui::GetFontSize() * 0.6f), "");
-    ImGui::PopStyleColor();
+    ui::progress_bar(done);
 }
 
 } // namespace
@@ -186,7 +184,7 @@ void draw_coop_update_card()
     begin_setting("coop_update", tx("Co-op güncellemesi", "Co-op update"),
         tx("Yapımcının GitHub sayfasından kontrol edilir. Şifren ve ayarların korunur, eski sürümün bir kopyası saklanır.", "Checked on the author's GitHub page. Your password and settings are kept, and a copy of the old version is saved."));
     const std::string have = !g_have.tag.empty() ? g_have.tag : tx("", "version from ") + date_text(g_have.dll_time) + tx(" tarihli sürüm", "");
-    ImGui::TextUnformatted((tx("Kurulu: ", "Installed: ") + have + (g_latest ? tx("     Son sürüm: ", "     Latest: ") + g_latest->tag : "")).c_str());
+    ImGui::TextUnformatted((tx("Kurulu: ", "Installed: ") + have + (g_latest ? tx("  ·  Son sürüm: ", "  ·  Latest: ") + g_latest->tag : "")).c_str());
     if (!g_status.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, g_status_bad ? ui::col::red : coop_has_update() ? ui::col::accent : ui::col::text2);
         ImGui::TextWrapped("%s", g_status.c_str());
@@ -198,7 +196,7 @@ void draw_coop_update_card()
     const bool idle = !g_job.valid();
     const bool can_install = idle && !g.running && !launch_waiting();
     if (coop_has_update()) {
-        if (ui::primary_button(tx("Güncelle ve co-op ile başlat", "Update and start with co-op"), can_install)) {
+        if (ui::button(tx("Güncelle ve co-op ile başlat", "Update and start with co-op"), can_install)) {
             start_install(true);
         }
         ImGui::SameLine();

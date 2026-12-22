@@ -114,7 +114,7 @@ void sword(ImDrawList* dl, ImVec2 grip, float px, float ang, float alpha)
 {
     const ImVec2 d(std::sin(ang), -std::cos(ang)), n(-d.y, d.x);
     const int al = (int)(255 * alpha);
-    const ImU32 gold = IM_COL32(0xD4, 0xA6, 0x3F, al), brown = IM_COL32(0x4A, 0x30, 0x1C, al);
+    const ImU32 gold = IM_COL32(0xCF, 0xAC, 0x5E, al), brown = IM_COL32(0x4A, 0x30, 0x1C, al);
     const ImU32 steel = IM_COL32(0xD8, 0xD8, 0xDF, al), edge = IM_COL32(0x9A, 0x9A, 0xA6, al);
     quad(dl, grip - d * (px * 2), px, ang, gold);
     quad(dl, grip - d * px, px, ang, brown);
@@ -155,11 +155,11 @@ void draw_easter_egg()
     const float ground = std::floor(disp.y * 0.5f + k_h * px * 0.5f);
     const float cx = disp.x * 0.5f;
     dl->AddRectFilledMultiColor(ImVec2(cx - 260 * u, ground), ImVec2(cx, ground + 1.5f * u),
-        IM_COL32(0xD4, 0xA6, 0x3F, 0), IM_COL32(0xD4, 0xA6, 0x3F, (int)(110 * scene_a)),
-        IM_COL32(0xD4, 0xA6, 0x3F, (int)(110 * scene_a)), IM_COL32(0xD4, 0xA6, 0x3F, 0));
+        IM_COL32(0xCF, 0xAC, 0x5E, 0), IM_COL32(0xCF, 0xAC, 0x5E, (int)(110 * scene_a)),
+        IM_COL32(0xCF, 0xAC, 0x5E, (int)(110 * scene_a)), IM_COL32(0xCF, 0xAC, 0x5E, 0));
     dl->AddRectFilledMultiColor(ImVec2(cx, ground), ImVec2(cx + 260 * u, ground + 1.5f * u),
-        IM_COL32(0xD4, 0xA6, 0x3F, (int)(110 * scene_a)), IM_COL32(0xD4, 0xA6, 0x3F, 0),
-        IM_COL32(0xD4, 0xA6, 0x3F, 0), IM_COL32(0xD4, 0xA6, 0x3F, (int)(110 * scene_a)));
+        IM_COL32(0xCF, 0xAC, 0x5E, (int)(110 * scene_a)), IM_COL32(0xCF, 0xAC, 0x5E, 0),
+        IM_COL32(0xCF, 0xAC, 0x5E, 0), IM_COL32(0xCF, 0xAC, 0x5E, (int)(110 * scene_a)));
 
     // Where things stand: the maiden starts left, the sword stands in the ground left of centre, the knight waits right.
     const float sprite_w = k_w * px, top = ground - k_h * px;

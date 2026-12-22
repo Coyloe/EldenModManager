@@ -1,6 +1,11 @@
 #include "theme.h"
 
 #include <cstring>
+#include <fstream>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
 #include <windows.h>
 
 // Fonts: Segoe UI from the system for work text, the embedded display serif for titles and pane values.
@@ -37,6 +42,75 @@ static ImFont* add_body(float px, const ImWchar* ranges, bool merge = false)
     return f ? f : add_font("segoeui.ttf", px, ranges, merge);
 }
 
+static std::set<ImWchar> g_extra; // letters asked for with need_glyphs
+static ImVector<ImWchar> g_extra_ranges;
+static bool g_outdated = false;
+
+static bool in_ranges(const ImWchar* r, unsigned c)
+{
+    for (; *r; r += 2) {
+        if (c >= r[0] && c <= r[1]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Latin-1, Turkish ğ Ğ ı İ ş Ş, bullet/ellipsis, arrows.
+static const ImWchar k_ranges[] = { 0x0020, 0x00FF, 0x011E, 0x011F, 0x0130, 0x0131, 0x015E, 0x015F,
+    0x2013, 0x2014, 0x2022, 0x2022, 0x2026, 0x2026, 0x2190, 0x2193, 0 };
+
+void need_glyphs(const std::string& utf8)
+{
+    std::wstring w(utf8.size(), L'\0');
+    w.resize(MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), w.data(), (int)w.size()));
+    for (const wchar_t c : w) {
+        // Surrogates: ImGui's letters are 16 bits wide here, an emoji cannot be shown.
+        if (c > 0xFF && !in_ranges(k_ranges, c) && (c < 0xD800 || c > 0xF8FF) && g_extra.insert((ImWchar)c).second) {
+            g_outdated = true;
+        }
+    }
+}
+
+bool fonts_outdated() { return g_outdated; }
+
+// The extra letters, from the first Windows font that has them. The files are read once and kept: they are large.
+static void add_extra(float px)
+{
+    if (g_extra.empty()) {
+        return;
+    }
+    static std::map<std::string, std::string> files;
+    wchar_t windir[MAX_PATH];
+    GetWindowsDirectoryW(windir, MAX_PATH);
+    const auto any = [](unsigned a, unsigned b) {
+        const auto it = g_extra.lower_bound((ImWchar)a);
+        return it != g_extra.end() && *it <= b;
+    };
+    const bool han = any(0x2E80, 0x9FFF) || any(0xF900, 0xFFEF);
+    std::vector<const char*> names { "pala.ttf", "segoeui.ttf", "seguisym.ttf" };
+    if (han) {
+        names.insert(names.end(), { "YuGothR.ttc", "msgothic.ttc", "msyh.ttc" });
+    }
+    if (any(0x1100, 0x11FF) || any(0xAC00, 0xD7FF)) {
+        names.push_back("malgun.ttf");
+    }
+    for (const char* name : names) {
+        auto& bytes = files[name];
+        if (bytes.empty()) {
+            std::ifstream in(std::wstring(windir) + L"\\Fonts\\" + std::wstring(name, name + strlen(name)), std::ios::binary);
+            bytes.assign((std::istreambuf_iterator<char>(in)), {});
+        }
+        if (bytes.empty()) {
+            continue;
+        }
+        ImFontConfig cfg;
+        cfg.MergeMode = true;
+        cfg.FontDataOwnedByAtlas = false;
+        ImGui::GetIO().Fonts->AddFontFromMemoryTTF(bytes.data(), (int)bytes.size(), px, &cfg, g_extra_ranges.Data);
+    }
+}
+
 // Palatino Linotype (ships with Windows) is the readable serif for lists, tables and body text, close in spirit to the
 // game's own text face; Segoe fills any glyph it lacks (arrows). Falls back to Segoe when Palatino is missing.
 static ImFont* add_serif(float px, const ImWchar* ranges, bool bold = false)
@@ -46,6 +120,7 @@ static ImFont* add_serif(float px, const ImWchar* ranges, bool bold = false)
         return bold ? add_font("seguisb.ttf", px, ranges) : add_body(px, ranges);
     }
     add_body(px * 0.95f, ranges, true);
+    add_extra(px * 0.95f);
     return f;
 }
 
@@ -67,9 +142,14 @@ static ImFont* add_display(float px, const ImWchar* ranges)
 
 void load_fonts(float scale)
 {
-    // Latin-1, Turkish ğ Ğ ı İ ş Ş, bullet/ellipsis, arrows.
-    static const ImWchar ranges[] = { 0x0020, 0x00FF, 0x011E, 0x011F, 0x0130, 0x0131, 0x015E, 0x015F,
-        0x2013, 0x2014, 0x2022, 0x2022, 0x2026, 0x2026, 0x2190, 0x2193, 0 };
+    const ImWchar* ranges = k_ranges;
+    g_outdated = false;
+    g_extra_ranges.clear();
+    for (const ImWchar c : g_extra) {
+        g_extra_ranges.push_back(c);
+        g_extra_ranges.push_back(c);
+    }
+    g_extra_ranges.push_back(0);
     if (!add_serif(19.0f * scale, ranges)) {
         ImGui::GetIO().Fonts->AddFontDefault();
     }

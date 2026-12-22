@@ -94,7 +94,7 @@ static void test_external_groups_tools_and_hides_game_files()
             CHECK(w.find("Ne yapmalısın:") != std::string::npos && w.find("auto_toggle_mods") == std::string::npos);
         }
     }
-    const ExternalMod* coop = find_ext(list, "Seamless Coop");
+    const ExternalMod* coop = find_ext(list, "Seamless Co-op");
     CHECK(has_file(coop, L"SeamlessCoop") && has_file(coop, L"ersc_launcher.exe") && coop && !coop->redundant);
     CHECK(list.size() == 8);
 }

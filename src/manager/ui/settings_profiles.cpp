@@ -110,7 +110,7 @@ void import_from_file()
     g.library = std::move(library);
     g.message = std::to_string(r.added) + tx_n((size_t)r.added, " profil eklendi, favoriler ve klasörler birleştirildi.", " profile added, favorites and folders merged.", " profiles added, favorites and folders merged.");
     if (r.renamed) {
-        g.message += tx(" Adı kullanılan ", " Profiles renumbered because the name was taken: ") + std::to_string(r.renamed) + tx(" profil numaralandırıldı.", " .");
+        g.message += tx(" Adı kullanılan ", " ") + std::to_string(r.renamed) + tx_n((size_t)r.renamed, " profil numaralandırıldı.", " profile was renumbered because its name was taken.", " profiles were renumbered because their names were taken.");
     }
     save_library(); // replaces the message if it fails
 }
@@ -200,7 +200,7 @@ void draw_dialog()
         ImGui::OpenPopup("profile_dialog");
     }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui::dialog_padding());
     if (ImGui::BeginPopupModal("profile_dialog", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         const float w = ImGui::GetFontSize() * 30;
         const auto it = std::find_if(g_profiles->begin(), g_profiles->end(), [&](const mgr::Profile& p) { return p.name == d.profile; });
@@ -215,17 +215,17 @@ void draw_dialog()
         const std::string quoted = verb + "\"" + d.profile + "\"";
         bool ok = false;
         if (d.what == Confirm::Rename) {
-            ui::title(std::string(tx("Profili yeniden adlandır", "Rename profile")), w);
+            ui::title(std::string(tx("Profili yeniden adlandır", "Rename profile")), ImGui::GetCursorPosX() + w);
             if (ImGui::IsWindowAppearing()) {
                 ImGui::SetKeyboardFocusHere();
             }
             ImGui::SetNextItemWidth(w);
             ok = ImGui::InputTextWithHint("##name", tx("Profil adı", "Profile name"), d.text, sizeof(d.text), ImGuiInputTextFlags_EnterReturnsTrue);
         } else {
-            ui::title(quoted + (d.what == Confirm::Apply ? tx(" profili uygulansın mı?", " \"?")
-                                   : d.what == Confirm::Update ? tx(" profili güncellensin mi?", " \"?")
-                                                               : tx(" profili silinsin mi?", " \"?")),
-                w);
+            ui::title(quoted + (d.what == Confirm::Apply ? tx(" profili uygulansın mı?", "?")
+                                   : d.what == Confirm::Update ? tx(" profili güncellensin mi?", "?")
+                                                               : tx(" profili silinsin mi?", "?")),
+                ImGui::GetCursorPosX() + w);
         }
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
         if (d.what == Confirm::Apply) {
@@ -267,7 +267,7 @@ void draw_new_profile()
     ImGui::SetNextItemWidth(std::min(ImGui::GetFontSize() * 20, ImGui::GetContentRegionAvail().x));
     const bool entered = ImGui::InputTextWithHint("##profile_name", tx("Profil adı", "Profile name"), name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine();
-    if (ui::primary_button(tx("Kaydet", "Save")) || entered) {
+    if (ui::button(tx("Kaydet", "Save")) || entered) {
         rescan_mods();
         mgr::Profiles next = *g_profiles;
         error = mgr::add_profile(next, name, g.mods);
@@ -316,7 +316,7 @@ void draw_settings_profiles()
         if (mgr::profile_matches(p, g.mods)) {
             ui::pill(tx("Şu anki durum", "Current setup"), ui::Tone::Green);
         }
-        if (ui::primary_button(tx("Uygula", "Apply"), !g.running)) {
+        if (ui::button(tx("Uygula", "Apply"), !g.running)) {
             ask(Confirm::Apply, p.name);
         }
         ImGui::SameLine();

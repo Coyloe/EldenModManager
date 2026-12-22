@@ -115,7 +115,7 @@ void draw_eac_modal()
         g_ask_on = false;
     }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui::dialog_padding());
     if (ImGui::BeginPopupModal("eac_on", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImGui::PushFont(ui::title_font());
         ImGui::TextUnformatted(tx("EAC açılsın mı?", "Turn EAC on?"));
@@ -123,9 +123,9 @@ void draw_eac_modal()
         ui::text2(tx("Çevrimiçi oynanabilir. Elden Mod Loader kapatılır, modlar yüklenmez.", "You can play online. Elden Mod Loader is turned off and mods do not load."));
         if (!g_mods_to_disable.empty()) {
             ImGui::Dummy(ImVec2(0, 2));
-            ui::text2(tx("Bu DLL modları da kapatılacak (.disabled), EAC'yi kapatınca elle geri açılır:", "These DLL mods will also be turned off (.disabled); turn them back on by hand after turning EAC off:"));
+            ui::text2(tx("Bu DLL modları da kapatılacak (.disabled), EAC'yi kapattıktan sonra elle geri açman gerekir:", "These DLL mods will also be turned off (.disabled); turn them back on by hand after turning EAC off:"));
             for (const auto& m : g_mods_to_disable) {
-                ImGui::BulletText("%s", m.name.c_str());
+                ui::bullet_text(m.name.c_str());
             }
         }
         ImGui::Dummy(ImVec2(0, 4));
@@ -134,7 +134,7 @@ void draw_eac_modal()
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ui::button(tx("Vazgeç", "Cancel"))) {
+        if (ui::cancel_button(tx("Vazgeç", "Cancel"))) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();

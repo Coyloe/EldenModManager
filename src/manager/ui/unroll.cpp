@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <string>
 #include <vector>
 
 bool anim_on(); // mod_view.cpp
@@ -96,9 +97,7 @@ void finish()
     const ImVec2 size = ImGui::GetWindowSize();
     p.max = ImVec2(p.min.x + size.x, p.min.y + size.y);
     const int content_end = dl->VtxBuffer.Size;
-    dl->PushClipRectFullScreen(); // a thin frame: the list is its own panel, not text over the page
-    dl->AddRect(p.min, p.max, with_alpha(col::frame, 0.85f), ImGui::GetStyle().PopupRounding);
-    dl->PopClipRect();
+    frame_window(); // now, so the kept copy and the unrolling carry the frame
     if (p.shot) {
         IM_DELETE(p.shot);
     }
@@ -147,7 +146,30 @@ void unroll_edge(float x0, float x1, float y, float alpha)
 bool begin_combo(const char* label, const char* preview)
 {
     const ImGuiID key = ImGui::GetID(label);
-    return ImGui::BeginCombo(label, preview) ? shown(key) : missing(key);
+    // The stock arrow is a grey box with a solid triangle: a thin arrow in the field instead, and the text stops before it.
+    ImDrawList* const dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos(), pad = ImGui::GetStyle().FramePadding;
+    const float w = ImGui::CalcItemWidth(), h = ImGui::GetFrameHeight(), fs = ImGui::GetFontSize();
+    std::string text = preview;
+    const float room = w - pad.x * 2 - fs;
+    if (ImGui::CalcTextSize(text.c_str()).x > room) {
+        while (!text.empty() && ImGui::CalcTextSize((text + "…").c_str()).x > room) {
+            do {
+                text.pop_back();
+            } while (!text.empty() && (text.back() & 0xC0) == 0x80); // UTF-8 letters stay whole
+            while (!text.empty() && (unsigned char)text.back() >= 0xC0) {
+                text.pop_back();
+            }
+        }
+        text += "…";
+    }
+    const bool visible = ImGui::IsRectVisible(p, ImVec2(p.x + w, p.y + h));
+    const ImU32 arrow = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const bool open = ImGui::BeginCombo(label, text.c_str(), ImGuiComboFlags_NoArrowButton);
+    if (visible) {
+        chevron(dl, ImVec2(p.x + w - pad.x - fs * 0.3f, p.y + h * 0.5f), fs * 0.3f, 1.5707963f, arrow);
+    }
+    return open ? shown(key) : missing(key);
 }
 
 void end_combo()
@@ -177,7 +199,19 @@ void end_popup()
 bool begin_menu(const char* label)
 {
     const ImGuiID key = ImGui::GetID(label);
-    return ImGui::BeginMenu(label) ? shown(key) : missing(key);
+    ImDrawList* const dl = ImGui::GetWindowDrawList();
+    const float fs = ImGui::GetFontSize();
+    const bool open = ImGui::BeginMenu(label);
+    // ImGui ends the row with a solid triangle (its last six vertices): hidden, a thin arrow stands in its place.
+    if (dl->VtxBuffer.Size >= 6) {
+        ImVec2 c(0, 0);
+        for (int i = dl->VtxBuffer.Size - 6; i < dl->VtxBuffer.Size; ++i) {
+            c.x += dl->VtxBuffer[i].pos.x / 6, c.y += dl->VtxBuffer[i].pos.y / 6;
+            dl->VtxBuffer[i].col &= ~IM_COL32_A_MASK;
+        }
+        chevron(dl, c, fs * 0.28f, 0, col::text2);
+    }
+    return open ? shown(key) : missing(key);
 }
 
 void end_menu()

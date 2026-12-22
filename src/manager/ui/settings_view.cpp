@@ -27,7 +27,7 @@ void settings_heading(const char* text)
 
 void draw_settings(float height)
 {
-    ImGui::BeginChild("settings", ImVec2(0, height)); // scrolls when the window is short
+    ImGui::BeginChild("settings", ImVec2(0, height), ImGuiChildFlags_None, ImGuiWindowFlags_AlwaysVerticalScrollbar); // scrolls when the window is short
 
     begin_setting("set_language", "Dil / Language", tx("Programın dili; hemen uygulanır.", "The language of the program; applies at once."));
     static const char* const languages[] = { "Türkçe", "English" };

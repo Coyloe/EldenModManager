@@ -23,8 +23,33 @@ std::string g_copy_ext; // co-op's save ending
 
 mgr::CoopProfile mine() { return mgr::local_coop_profile(*g.game_dir, g.coop_mods, g.game_version); }
 
+std::string g_checked; // the state of this PC the differences were worked out for
+
+// Everything local the comparison looks at, cheap enough to look at once a second.
+std::string local_state()
+{
+    std::string s = g.game_version;
+    const auto stamp = [&](const fs::path& f) {
+        std::error_code ec;
+        const auto t = fs::last_write_time(f, ec);
+        s += '|' + (ec ? std::string("-") : std::to_string(t.time_since_epoch().count()));
+    };
+    stamp(mgr::coop_settings_path(*g.game_dir));
+    stamp(*g.game_dir / L"SeamlessCoop" / L"ersc.dll");
+    stamp(*g.game_dir / L"regulation.bin");
+    for (const auto& m : g.coop_mods) {
+        if (m.enabled) {
+            s += '|' + m.name + '/' + std::to_string((int)m.kind) + '/' + std::to_string(m.file_count);
+            stamp(m.path);
+            stamp(m.path / L"regulation.bin");
+        }
+    }
+    return s;
+}
+
 void check(const mgr::CoopProfile& theirs)
 {
+    g_checked = local_state();
     const mgr::CoopProfile me = mine();
     g_friend = theirs;
     g_diff = mgr::compare_coop(me, theirs);
@@ -41,7 +66,10 @@ std::string difference_text(const mgr::CoopDifference& d)
 {
     using D = mgr::CoopDifference;
     switch (d.kind) {
-    case D::Game: return tx("Oyun sürümü farklı: sende ", "Different game version: you have ") + g.game_version + tx(", arkadaşında ", ", your friend has ") + g_friend->game;
+    case D::Game: {
+        const auto known = [](const std::string& v) { return v.empty() ? std::string(tx("bilinmiyor", "unknown")) : v; };
+        return tx("Oyun sürümü farklı: sende ", "Different game version: you have ") + known(g.game_version) + tx(", arkadaşında ", ", your friend has ") + known(g_friend->game);
+    }
     case D::Coop: return tx("Seamless Co-op sürümü farklı. İkiniz de güncelleyin.", "Different Seamless Co-op version. Both of you should update.");
     case D::Regulation: return tx("regulation.bin farklı: eşya ve düşman değerleri uyuşmaz.", "Different regulation.bin: item and enemy values will not match.");
     case D::OnlyMine: return tx("Yalnız sende açık: ", "Only you have this on: ") + d.mod;
@@ -56,7 +84,7 @@ void draw_invite_card()
     begin_setting("coop_invite", tx("Arkadaşını davet et", "Invite a friend"),
         tx("Kodda şifren, oyun kuralları, zorluk, sürümler ve co-op'ta açık modların adları var. Yalnız birlikte oynayacağın kişilere gönder.",
             "The code holds your password, game rules, difficulty, versions and the names of your co-op mods. Send it only to people you play with."));
-    if (ui::primary_button(tx("Davet kodunu kopyala", "Copy invite code"))) {
+    if (ui::button(tx("Davet kodunu kopyala", "Copy invite code"))) {
         const std::string unsaved = coop_store(); // the code holds what is on screen
         const mgr::CoopProfile p = unsaved.empty() ? mine() : mgr::CoopProfile {};
         if (!unsaved.empty()) {
@@ -86,19 +114,25 @@ void draw_check_card()
         }
     }
     if (g_friend) {
+        static double next = 0;
+        if (ImGui::GetTime() >= next) {
+            next = ImGui::GetTime() + 1.0;
+            if (local_state() != g_checked) { // a mod or a setting changed here since the code was pasted
+                check(mgr::CoopProfile(*g_friend));
+            }
+        }
         ImGui::Spacing();
         if (g_diff.empty()) {
             ui::pill(tx("Sürümler ve modlar uyuşuyor", "Versions and mods match"), ui::Tone::Green);
         }
         for (const auto& d : g_diff) {
-            ImGui::Bullet();
-            ImGui::TextWrapped("%s", difference_text(d).c_str());
+            ui::bullet_text(difference_text(d).c_str());
         }
         if (g_new_settings.empty()) {
             ui::text2(tx("Şifre, kurallar ve zorluk aynı.", "Password, rules and difficulty are the same."));
         } else {
             ui::text2((tx("Farklı ayar sayısı: ", "Settings that differ: ") + std::to_string(g_new_settings.size())).c_str());
-            if (ui::primary_button(tx("Ayarlarını uygula", "Apply their settings"), !g.running)) {
+            if (ui::button(tx("Ayarlarını uygula", "Apply their settings"), !g.running)) {
                 std::string error = coop_store();
                 if (error.empty() && !mgr::write_coop_settings(*g.game_dir, g_new_settings)) {
                     error = tx("Co-op ayarları yazılamadı.", "Could not write the co-op settings.");
@@ -131,7 +165,7 @@ void draw_copy_modal()
         g_ask_copy = false;
     }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui::dialog_padding());
     if (ImGui::BeginPopupModal("copy_save", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         const save::SaveFile* from = save_of(g_to_coop ? std::string("sl2") : g_copy_ext);
         ImGui::PushFont(ui::title_font());
@@ -153,7 +187,7 @@ void draw_copy_modal()
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ui::button(tx("Vazgeç", "Cancel"))) {
+        if (ui::cancel_button(tx("Vazgeç", "Cancel"))) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -195,7 +229,9 @@ void draw_copy_card()
 
 void draw_coop_friends(float height)
 {
-    ImGui::BeginChild("coop_friends", ImVec2(0, height));
+    static bool scrolls = false;
+    ImGui::BeginChild("coop_friends", ImVec2(page_scroll_width(scrolls), height));
+    scrolls = ImGui::GetScrollMaxY() > 0;
     draw_invite_card();
     draw_check_card();
     draw_copy_card();

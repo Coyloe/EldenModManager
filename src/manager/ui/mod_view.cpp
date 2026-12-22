@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cwchar>
 #include <imgui.h>
+#include <imgui_internal.h> // ImGuiTable: whether a list scrolls
 
 // ---- Shared motion helpers (also used by external_view.cpp, saves_view.cpp, mod_scan.cpp) ----
 
@@ -70,6 +71,9 @@ const char* kind_label(const mgr::ModEntry& m)
     return m.kind == mgr::ModKind::Dll ? "DLL mod" : "Mod";
 }
 
+bool section_begin(ImGuiID id, bool open); // mod_scan.cpp: a collapsible body
+void section_end();
+
 namespace {
 
 bool s_coop = false; // the detail panel is drawn for the co-op page: its switches and conflicts
@@ -116,17 +120,19 @@ namespace {
 
 // Shown while no mod is selected: the collection at a glance instead of an empty panel.
 // Nothing picked: the same centred panel as the other tabs, with the collection's numbers as its rows.
-void draw_overview(float height)
+void draw_overview()
 {
     size_t on = 0, loaded = 0;
     for (const auto& m : shown_mods()) {
         on += m.enabled;
         loaded += m.enabled && m.last == mgr::LastSession::Loaded;
     }
-    draw_empty_state(height, s_coop ? tx("Co-op modları", "Co-op mods") : tx("Modlarım", "My Mods"), tx("Ayrıntı için soldaki listeden bir mod seç.", "Pick a mod from the list on the left for details."),
-        { std::to_string(on) + " / " + std::to_string(shown_mods().size()) + tx_n(shown_mods().size(), " mod açık", " mod on", " mods on"),
-            tx("Son oturumda ", "Loaded last session: ") + std::to_string(loaded) + tx_n((size_t)loaded, " mod yüklendi", " mod", " mods"),
-            shown_conflicts().empty() ? tx("Çakışan dosya yok", "No conflicting files") : std::to_string(shown_conflicts().size()) + tx_n(shown_conflicts().size(), " dosya çakışıyor", " file conflict", " file conflicts") });
+    using ui::Tone;
+    const size_t total = shown_mods().size(), clashes = shown_conflicts().size();
+    draw_empty_state(s_coop ? tx("Co-op modları", "Co-op mods") : tx("Modlarım", "My Mods"), tx("Ayrıntı için soldaki listeden bir mod seç.", "Pick a mod from the list on the left for details."),
+        { { std::to_string(on) + " / " + std::to_string(total) + tx_n(total, " mod açık", " mod on", " mods on"), on ? Tone::Green : Tone::Grey },
+            { tx("Son oturumda ", "Loaded last session: ") + std::to_string(loaded) + tx_n(loaded, " mod yüklendi", " mod", " mods"), loaded ? Tone::Green : on ? Tone::Orange : Tone::Grey },
+            { clashes ? std::to_string(clashes) + tx_n(clashes, " dosya çakışıyor", " file conflict", " file conflicts") : std::string(tx("Çakışan dosya yok", "No conflicting files")), clashes ? Tone::Orange : Tone::Green } });
 }
 
 // "126" -> "126: Belirtilen modül bulunamadı." in the system language.
@@ -176,7 +182,7 @@ void file_row(const wchar_t* rel, bool on)
         if (a > 0.01f) {
             const ImVec2 p = ImGui::GetCursorScreenPos();
             ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x - 4, p.y - 2), ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y + ImGui::GetFrameHeight() * 0.82f + 2),
-                IM_COL32(0xD4, 0xA6, 0x3F, (int)(a * 61.0f)), 6.0f);
+                ui::with_alpha(ui::col::accent, a * 0.24f));
         }
     }
     const float y = ImGui::GetCursorPosY();
@@ -207,8 +213,9 @@ void draw_note_section(const mgr::ModEntry& m)
     ImGui::InputTextMultiline("##note", buf, sizeof(buf), ImVec2(-1, h));
     if (!buf[0] && !ImGui::IsItemActive()) { // the empty box says what it is for
         const ImVec2 p = ImGui::GetItemRectMin();
-        ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + ImGui::GetStyle().FramePadding.x, p.y + ImGui::GetStyle().FramePadding.y),
-            ui::col::text2, tx("Kendi notun: bu mod ne işe yarıyor, neye dikkat etmeli…", "Your own note: what this mod does, what to watch out for…"));
+        ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p.x + ImGui::GetStyle().FramePadding.x, p.y + ImGui::GetStyle().FramePadding.y),
+            ui::col::text2, tx("Kendi notun: bu mod ne işe yarıyor, neye dikkat etmeli…", "Your own note: what this mod does, what to watch out for…"), nullptr,
+            ImGui::GetItemRectSize().x - ImGui::GetStyle().FramePadding.x * 2); // wraps in a narrow panel
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         mgr::set_mod_note(g.library, m, buf);
@@ -218,11 +225,49 @@ void draw_note_section(const mgr::ModEntry& m)
     ImGui::PopID();
 }
 
+// On a mod whose game values meet another's, and on the combined mod: one line on what applies, and the merge window.
+void draw_merge_offer(const mgr::ModEntry& m)
+{
+    const bool merged = mgr::is_merged_mod(m);
+    const auto reg = shown_conflicts().find(L"regulation.bin");
+    const bool clashing = m.enabled && reg != shown_conflicts().end()
+        && std::find(reg->second.begin(), reg->second.end(), m.name) != reg->second.end();
+    if (!merged && !clashing) {
+        return;
+    }
+    const mgr::MergedState state = merge_state();
+    const bool current = state == mgr::MergedState::Current;
+    ImGui::PushFont(ui::small_font());
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(current ? ui::col::green : ui::col::orange));
+    ImGui::TextWrapped("%s", current ? tx("Modlar birleştirildi, birlikte çalışıyor.", "The mods are combined and work together.")
+            : state == mgr::MergedState::Stale ? tx("Modlar değişti. Yeniden birleştir.", "The mods changed. Combine them again.")
+            : tx("Başka bir modla aynı oyun ayarlarını değiştiriyor; yalnız üstteki çalışır.",
+                  "Changes the same game values as another mod; only the higher one works."));
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+    // Which mods are inside is the first thing to know about the combined one: never behind "Ayrıntılar".
+    if (const mgr::MergedInfo* info = merged ? merged_info() : nullptr) {
+        std::string names;
+        for (const auto& [name, changes] : info->sources) {
+            names += (names.empty() ? "" : "\n") + std::string("•  ") + name;
+        }
+        ui::field(tx("İçindeki modlar", "Mods inside"), names);
+    }
+    if (current && !merged) {
+        return;
+    }
+    if (s_coop) {
+        ui::text2(tx("Birleştirmek için Modlarım sayfasını kullan.", "To combine them, use the My Mods page."));
+    } else if (ui::button(tx("Modları birleştir", "Combine mods"))) {
+        open_merge_window();
+    }
+}
+
+void draw_detail_extra(const mgr::ModEntry& m);
+
 void draw_detail_body(const mgr::ModEntry& m)
 {
-    draw_preview(m);
-    ImGui::Spacing();
-    ui::title(m.name);
+    ui::title(shown_name(m)); // first, as on the other pages; the model comes under it
     ui::pill(kind_label(m), ui::Tone::Info);
     ImGui::SameLine();
     ui::pill(m.enabled ? tx("Açık", "On") : tx("Kapalı", "Off"), m.enabled ? ui::Tone::Green : ui::Tone::Grey);
@@ -231,7 +276,39 @@ void draw_detail_body(const mgr::ModEntry& m)
         last_pill(m);
     }
     ImGui::Separator();
+    draw_preview(m);
+    if (m.kind == mgr::ModKind::Files) {
+        draw_merge_offer(m); // up here: below the note it is out of sight
+    }
 
+    if (m.enabled && m.last == mgr::LastSession::Failed) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::red));
+        ui::field(tx("Son oturumdaki hata", "Error from the last session"), win32_text(m.last_detail));
+        ImGui::PopStyleColor();
+    }
+    if (m.enabled && crashed(m)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::red));
+        ui::field(tx("Son oturumda oyun çöktü", "The game crashed last session"), mgr::crash_code_text(g.log.crash->code) + "  ·  " + g.log.crash->module);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::text2));
+        ImGui::TextWrapped(tx("Çökme bu modun kodunda ya da onun çağrısı sırasında oldu. Modu kapatıp oyunu yeniden dene.", "The crash happened in this mod's code or during a call it made. Turn the mod off and try the game again."));
+        ImGui::PopStyleColor(2);
+        if (ui::button(tx("Modu kapat", "Turn mod off"), !g.running)) {
+            g_disable_crashed = true; // applied after the card: the rescan replaces the entry m points to
+        }
+    }
+
+    // Everything else is for whoever asks: closed until opened, remembered per mod.
+    ImGui::PushID(m.name.c_str());
+    const bool open = ui::section_header("details", tx("Ayrıntılar", "Details"));
+    if (section_begin(ImGui::GetItemID(), open)) {
+        draw_detail_extra(m);
+        section_end();
+    }
+    ImGui::PopID();
+}
+
+void draw_detail_extra(const mgr::ModEntry& m)
+{
     if (ui::link_field(tx("Konum", "Location"), u8(m.path.native()))) {
         reveal_path(m.path);
     }
@@ -253,21 +330,6 @@ void draw_detail_body(const mgr::ModEntry& m)
                 "değişmez. İlk açılışta yeni karakterle başla.", "\nWhile this mod is on the game uses its own save; your normal saves do not change. Start with a new character the first time."));
         }
     }
-    if (m.enabled && m.last == mgr::LastSession::Failed) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::red));
-        ui::field(tx("Son oturumdaki hata", "Error from the last session"), win32_text(m.last_detail));
-        ImGui::PopStyleColor();
-    }
-    if (m.enabled && crashed(m)) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::red));
-        ui::field(tx("Son oturumda oyun çöktü", "The game crashed last session"), mgr::crash_code_text(g.log.crash->code) + "  ·  " + g.log.crash->module);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::text2));
-        ImGui::TextWrapped(tx("Çökme bu modun kodunda ya da onun çağrısı sırasında oldu. Modu kapatıp oyunu yeniden dene.", "The crash happened in this mod's code or during a call it made. Turn the mod off and try the game again."));
-        ImGui::PopStyleColor(2);
-        if (ui::button(tx("Modu kapat", "Turn mod off"), !g.running)) {
-            g_disable_crashed = true; // applied after the card: the rescan replaces the entry m points to
-        }
-    }
     if (m.kind != mgr::ModKind::Files) {
         return;
     }
@@ -283,15 +345,6 @@ void draw_detail_body(const mgr::ModEntry& m)
         }
         ImGui::PopTextWrapPos();
         ImGui::PopFont();
-        if (const auto reg = shown_conflicts().find(L"regulation.bin"); reg != shown_conflicts().end()
-            && std::find(reg->second.begin(), reg->second.end(), m.name) != reg->second.end()) {
-            ImGui::PushFont(ui::small_font());
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
-            ImGui::TextWrapped(tx("regulation.bin birleştirilemez: kazanmayan modun oyun ayarları tamamen kaybolur. Bu modları birlikte "
-                               "kullanmak için önce DSMapStudio ya da Smithbox gibi bir araçla tek dosyada birleştir.", "regulation.bin cannot be merged: the game settings of the losing mod are lost completely. To use these mods together, first merge them into one file with a tool such as DSMapStudio or Smithbox."));
-            ImGui::PopStyleColor();
-            ImGui::PopFont();
-        }
         for (const auto& [rel, holders] : shown_conflicts()) {
             if (std::find(holders.begin(), holders.end(), m.name) == holders.end()) {
                 continue;
@@ -337,12 +390,12 @@ void draw_detail(float height)
     }
     if (!sel) {
         release_preview();
-        draw_overview(height);
+        draw_overview();
         ui::end_card();
         return;
     }
-    const float actions_h = ImGui::GetFrameHeightWithSpacing() * (g.running ? 2.0f : 1.0f);
-    ImGui::BeginChild("detail_body", ImVec2(0, ImGui::GetContentRegionAvail().y - actions_h));
+    const float actions_h = ImGui::GetFrameHeightWithSpacing() + (g.running ? ImGui::GetTextLineHeightWithSpacing() : 0.0f);
+    begin_detail_body("detail_body", actions_h);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const int fx = fx_begin(dl);
     draw_detail_body(*sel);
@@ -362,7 +415,7 @@ void draw_detail(float height)
     if (g_disable_crashed) {
         g_disable_crashed = false;
         const auto set = s_coop ? mgr::set_coop_enabled : mgr::set_enabled;
-        after_change(set(*g.game_dir, *sel, false), tx("Aç/Kapat", "On/Off"));
+        after_change(set(*g.game_dir, *sel, false), tx("Açma/kapatma", "Switching on/off"));
     } else if (g_file_action) {
         const std::string error = mgr::set_file_enabled(*sel, g_file_action->rel, g_file_action->enable);
         const fs::path flashed = g_file_action->rel;
@@ -401,6 +454,27 @@ void divider(float width, float height, float detail_w, float lo, float hi)
 }
 
 } // namespace
+
+// A list's scrollbar goes into the card's right padding, so the rows keep the same margin on both sides. Known one
+// frame late: begin with this width, then note_scroll() inside the table.
+float list_width(const char* id)
+{
+    const bool scrolls = ImGui::GetStateStorage()->GetBool(ImGui::GetID(id));
+    return ImGui::GetContentRegionAvail().x + (scrolls ? ImGui::GetStyle().ScrollbarSize : 0.0f);
+}
+
+void begin_detail_body(const char* id, float actions_h)
+{
+    ImGuiStorage* const storage = ImGui::GetStateStorage();
+    const ImGuiID key = ImGui::GetID(id);
+    ImGui::BeginChild(id, ImVec2(list_width(id), ImGui::GetContentRegionAvail().y - actions_h));
+    storage->SetBool(key, ImGui::GetScrollMaxY() > 0);
+}
+
+void note_scroll(ImGuiStorage* storage, ImGuiID key)
+{
+    storage->SetBool(key, ImGui::GetCurrentTable()->InnerWindow->ScrollbarY);
+}
 
 void draw_split(float height, void (*list)(float width, float height), void (*detail)(float height))
 {

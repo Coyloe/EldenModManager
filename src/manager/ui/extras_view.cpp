@@ -22,14 +22,15 @@ fs::path points_dir() { return g.backups_root.parent_path() / L"restore_points";
 void draw_restore_modal()
 {
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui::dialog_padding());
     if (ImGui::BeginPopupModal("restore_point", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
-        ImGui::PushFont(ui::title_font());
-        ImGui::TextUnformatted((tx("Geri dönülsün mü: ", "Go back to ") + g_ask + tx("", "?")).c_str());
-        ImGui::PopFont();
+        const float w = ImGui::GetFontSize() * 30;
+        ui::title(tx("", "Go back to ") + g_ask + tx(" noktasına dönülsün mü?", "?"), ImGui::GetCursorPosX() + w);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
         ui::text2(tx("Mod ayarları, co-op ayarları ve kayıt dosyaları o andaki hale döner.", "Mod settings, co-op settings and save files return to how they were then."));
         ui::text2(tx("Değişen kayıtlar önce yedeklenir. O günden sonra kurulan modlar kapatılır; silinen modlar geri gelmez.",
             "Saves that changed are backed up first. Mods installed since are switched off; deleted mods do not come back."));
+        ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0, 4));
         if (ui::primary_button(tx("Geri yükle", "Restore"), !g.running)) {
             const auto it = std::find_if(g_points.begin(), g_points.end(), [](const mgr::RestorePoint& p) { return p.created == g_ask; });
@@ -43,7 +44,7 @@ void draw_restore_modal()
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ui::button(tx("Vazgeç", "Cancel"))) {
+        if (ui::cancel_button(tx("Vazgeç", "Cancel"))) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -119,9 +120,11 @@ void draw_dll_rules(const std::vector<std::string>& dlls, const std::string& mod
         for (const auto& n : after) {
             shown += (shown.empty() ? "" : ", ") + n;
         }
+        const char* const label = tx("Sonra yüklensin", "Load after");
+        ui::row_label(label, ui::label_column({ label }));
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
         ImGui::BeginDisabled(g.running);
-        if (ui::begin_combo(tx("sonra yüklensin", "load after"), shown.empty() ? "—" : shown.c_str())) {
+        if (ui::begin_combo("##after", shown.empty() ? "—" : shown.c_str())) {
             for (const auto& other : dlls) {
                 if (other == mod) {
                     continue;
@@ -158,7 +161,7 @@ void draw_settings_restore()
     begin_setting("set_restore", tx("Geri yükleme noktası", "Restore point"),
         tx("Mod listesini, loader ve co-op ayarlarını ve kayıt dosyalarını birlikte saklar. Yeni bir mod oyunu bozarsa hepsine birden dönersin. Son 5 nokta tutulur.",
             "Keeps your mod list, loader and co-op settings and save files together. If a new mod breaks the game, bring them all back. The last 5 are kept."));
-    if (ui::primary_button(tx("Şimdi nokta oluştur", "Create restore point"), !g.running)) {
+    if (ui::button(tx("Şimdi nokta oluştur", "Create restore point"), !g.running)) {
         const std::string error = mgr::create_restore_point(points_dir(), *g.game_dir, g.save_root);
         g.message = error.empty() ? tx("Geri yükleme noktası oluşturuldu.", "Restore point created.") : error;
         g_points_next = 0;
@@ -223,12 +226,13 @@ void draw_history(float height)
     }
     ui::begin_card("history", ImVec2(0, height));
     if (sessions.empty()) {
-        ui::text2(tx("Geçmiş yok: oyun bu loader ile henüz açılmadı.", "No history: the game has not been started with this loader yet."));
+        draw_empty_state(tx("Henüz geçmiş yok", "No history yet"), tx("Oyun bu loader ile henüz açılmadı.", "The game has not been started with this loader yet."));
     }
     for (size_t i = 0; i < sessions.size(); ++i) {
         const mgr::SessionLog& s = sessions[i].log;
         ImGui::PushID((int)i);
         const size_t loaded = s.loaded.size() + s.files.size();
+        ImGui::AlignTextToFramePadding(); // the date sits on the pills' centre line
         ImGui::TextUnformatted(s.started.c_str());
         ImGui::SameLine();
         if (s.crash) {
