@@ -2,7 +2,7 @@
 
 <img src="docs/banner.png" alt="Elden Mod Manager" width="100%">
 
-[English](README.md) &nbsp;·&nbsp; **Türkçe**
+[English](README.md) &nbsp;·&nbsp; **Türkçe** &nbsp;·&nbsp; [简体中文](README.zh-CN.md)
 
 **Modlarınızı kurup düzenleyin, kayıtlarınızı koruyun ve oynayın: hepsi tek pencerede.**
 

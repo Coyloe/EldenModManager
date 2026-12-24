@@ -13,7 +13,7 @@
 
 ### [⬇&nbsp; Download for Windows](https://github.com/Coyloe/EldenModManager/releases/latest)
 
-[Features](#features) &nbsp;·&nbsp; [Screenshots](#screenshots) &nbsp;·&nbsp; [Get started](#get-started) &nbsp;·&nbsp; [Editions](#editions) &nbsp;·&nbsp; [Build](#build-from-source) &nbsp;·&nbsp; [Türkçe](README.tr.md)
+[Features](#features) &nbsp;·&nbsp; [Screenshots](#screenshots) &nbsp;·&nbsp; [Get started](#get-started) &nbsp;·&nbsp; [Editions](#editions) &nbsp;·&nbsp; [Build](#build-from-source) &nbsp;·&nbsp; [Türkçe](README.tr.md) &nbsp;·&nbsp; [简体中文](README.zh-CN.md)
 
 <br>
 
