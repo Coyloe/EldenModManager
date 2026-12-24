@@ -1,4 +1,4 @@
-﻿#include "lang.h"
+﻿#include "manager/lang.h"
 #include "manager/core/manager_core.h"
 #include "manager/core/coop_update.h" // sha256_file
 
@@ -46,20 +46,28 @@ std::optional<fs::path> find_game_in_libraries(const std::vector<fs::path>& libr
     return std::nullopt;
 }
 
-std::optional<fs::path> find_game_dir()
+std::optional<fs::path> steam_dir()
 {
     wchar_t buf[MAX_PATH * 2];
     DWORD size = sizeof(buf);
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS) {
         return std::nullopt;
     }
-    const fs::path steam = fs::path(buf).make_preferred();
-    std::ifstream in(steam / L"steamapps" / L"libraryfolders.vdf", std::ios::binary);
+    return fs::path(buf).make_preferred();
+}
+
+std::optional<fs::path> find_game_dir()
+{
+    const auto steam = steam_dir();
+    if (!steam) {
+        return std::nullopt;
+    }
+    std::ifstream in(*steam / L"steamapps" / L"libraryfolders.vdf", std::ios::binary);
     std::stringstream vdf;
     vdf << in.rdbuf();
 
     auto libs = parse_steam_libraries(vdf.str());
-    libs.insert(libs.begin(), steam);
+    libs.insert(libs.begin(), *steam);
     return find_game_in_libraries(libs);
 }
 

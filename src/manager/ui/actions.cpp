@@ -1,6 +1,13 @@
 #include "manager/core/coop_update.h"
+#include "manager/core/originals.h"
+#include "manager/core/previous.h"
+#include "manager/core/regulation.h"
+#include "manager/core/randomizer.h"
+#include "manager/core/report.h"
+#include "manager/core/update_risk.h"
+#include "manager/core/updates.h"
 // Install mods (picker, drag-and-drop), loader install, game launch, mods\ folder, log tab, drop overlay, modals.
-#include "lang.h"
+#include "manager/lang.h"
 #include "manager/core/coop.h"
 #include "app_state.h"
 #include "host.h"
@@ -17,6 +24,7 @@
 #include <thread>
 #include <imgui.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 
 namespace {
@@ -67,15 +75,22 @@ struct InstallItem {
     fs::path path;
     bool ready = false; // plan already made (an overwrite the user confirmed)
     mgr::InstallPlan plan;
+    std::set<size_t> options; // chosen from plan.options
+    int nexus_mod = 0;        // downloaded by nexus_view.cpp: what Nexus says it is
+    std::string nexus_version;
+    bool downloaded = false;  // the file is ours to delete
+    bool save_only = false;   // the user wants a character: mods in the package are left alone
 };
 struct InstallDone {
+    fs::path path;
+    bool downloaded = false;
     mgr::InstallPlan plan;
     std::string text;
-    int state = 0; // 0 refused, 1 installed, 2 failed, 3 asks before overwriting
+    int state = 0; // 0 refused, 1 installed, 2 failed, 3 asks before overwriting, 4 asks which option
 };
 struct InstallJob {
     std::vector<InstallItem> items;
-    fs::path game, previews;
+    fs::path game, previews, originals;
     std::atomic<size_t> done{ 0 };
     std::atomic<bool> finished{ false };
     std::mutex m;
@@ -94,6 +109,7 @@ std::unique_ptr<InstallJob> g_job;
 std::vector<InstallItem> g_queue;
 std::string g_report;
 float g_install_vis = 0, g_install_frac = 0;
+bool g_celebrate = false; // the last job installed something
 std::string g_install_label, g_install_count;
 
 void install_worker(InstallJob* j)
@@ -105,13 +121,35 @@ void install_worker(InstallJob* j)
             j->item_start = std::chrono::steady_clock::now();
         }
         InstallDone d;
-        d.plan = it.ready ? it.plan : mgr::plan_install(j->game, it.path);
-        if (!d.plan.error.empty()) {
+        d.path = it.path;
+        d.plan = it.ready ? it.plan : it.options.empty() ? mgr::plan_install(j->game, it.path) : mgr::choose_options(j->game, it.plan, it.options);
+        d.downloaded = it.downloaded;
+        if (it.save_only) {
+            mgr::keep_only_saves(d.plan);
+        }
+        if (it.nexus_mod) {
+            d.plan.nexus_mod = it.nexus_mod;
+            d.plan.nexus_version = it.nexus_version;
+        }
+        if (!d.plan.originals.empty()) { // the game's own files of other versions: nothing is installed
+            const mgr::OriginalsAdded kept = mgr::add_originals(j->originals, d.plan.originals);
+            mgr::discard_install(d.plan);
+            d.text = !kept.error.empty() ? kept.error + " "
+                : std::to_string(kept.added + kept.known) + tx_n(kept.added + kept.known, " orijinal oyun dosyası saklandı. ", " original game file is kept. ", " original game files are kept. ")
+                    + tx("Eski sürüm için yapılmış modlar artık \"Modları birleştir\" ile güncellenir. ", "\"Combine mods\" can now bring mods made for older versions up to date. ");
+        } else if (!d.plan.error.empty()) {
             d.text = u8(it.path.filename().native()) + ": " + d.plan.error + " ";
+        } else if (!d.plan.options.empty()) {
+            d.state = 4;
         } else if ((d.plan.exists || !d.plan.programs.empty() || d.plan.own_regulation || !d.plan.clash_mods.empty()) && !it.ready) {
             d.state = 3;
         } else {
             d.state = mgr::run_install(j->game, d.plan, j->previews) ? 1 : 2;
+        }
+        const bool shown = d.state == 0 && d.plan.unknown && d.plan.saves.empty(); // the user may want to look into it
+        if (d.downloaded && !shown && (d.state < 3 || !d.plan.temp.empty())) { // unpacked or done with; else the next start clears it
+            std::error_code ec;
+            fs::remove(d.path, ec);
         }
         {
             std::lock_guard<std::mutex> lock(j->m);
@@ -132,6 +170,7 @@ void kick_install()
     g_queue.clear();
     g_job->game = *g.game_dir;
     g_job->previews = g.previews_dir;
+    g_job->originals = g.originals_dir;
     g_install_frac = 0;
     g_job->th = std::thread(install_worker, g_job.get());
 }
@@ -144,6 +183,26 @@ void queue_install(std::vector<InstallItem> items)
     kick_install();
 }
 
+// Called before the rescan: g.mods still holds what was there until now.
+void note_versions(const mgr::InstallPlan& p)
+{
+    const auto one = [&](mgr::ModKind kind, const std::string& name) {
+        const auto old = std::find_if(g.mods.begin(), g.mods.end(), [&](const mgr::ModEntry& m) { return m.kind == kind && m.name == name; });
+        if (old != g.mods.end()) {
+            const std::string was = mod_version(*old);
+            const auto kept = mgr::previous_version(*g.game_dir, kind, name);
+            if (kept && kept->version.empty() && !was.empty() && !(p.nexus_mod && mgr::same_version(was, p.nexus_version))) {
+                mgr::set_previous_version(*g.game_dir, kind, name, was);
+            }
+        }
+        updates_installed(kind, name, p.nexus_mod, p.nexus_version);
+    };
+    one(p.kind, p.name);
+    if (!p.files_name.empty()) {
+        one(mgr::ModKind::Files, p.files_name);
+    }
+}
+
 void poll_install()
 {
     if (!g_job || !g_job->finished) {
@@ -151,12 +210,20 @@ void poll_install()
     }
     g_job->th.join();
     bool rescan_other = false;
+    g_celebrate = false;
     for (auto& d : g_job->results) {
         const auto& p = d.plan;
-        if (d.state == 0) {
+        g_celebrate = g_celebrate || d.state == 1;
+        if (d.state == 0 && !p.saves.empty()) {
+            g.imports.push_back({ p.saves, p }); // not a mod, but a character can be taken from it
+        } else if (d.state == 0 && p.unknown) {
+            g.unknown.push_back({ d.path, p, d.downloaded }); // explained in a window
+        } else if (d.state == 0) {
             g_report += d.text;
         } else if (d.state == 3) {
             g.pending.push_back(p); // asked in a modal
+        } else if (d.state == 4) {
+            g.choosing.push_back({ d.path, p });
         } else if (d.state == 1 && p.game_folder) { // programs and proxy DLLs live beside eldenring.exe: that tab lists them
             g_report += p.name + tx(" oyun klasörüne kuruldu (Harici Modlar sekmesinde). ", " was installed into the game folder (see the External Mods tab). ");
             g.tab = TabOther;
@@ -164,12 +231,27 @@ void poll_install()
         } else {
             const std::string name = p.files_name.empty() ? p.name : p.name + tx(" ve ", " and ") + p.files_name;
             g_report += d.state == 1 ? name + tx(" kuruldu. ", " installed. ") : p.name + tx(" kurulamadı (dosya kilitli veya yazma izni yok). ", " could not be installed (file locked or no write permission). ");
+            if (d.state == 1) {
+                note_versions(p);
+                g_report += p.note.empty() ? "" : p.note + " ";
+                if (!p.made_for.empty()) {
+                    g_report += tx("Oyun verisi ", "It was made for game data ") + data_version_name(p.made_for) + tx(" için yapılmış: \"Modları birleştir\" ile güncelle. ", ": bring it up to date with \"Combine mods\". ");
+                }
+            }
+            if (d.state == 1 && p.randomizer) { // the program is opened from its details: show them
+                g.tab = TabMods;
+                g.selected = p.name;
+                g.selected_kind = p.kind;
+                if (mgr::randomizer_run_id(*g.game_dir / L"mods" / wide(p.name)).empty()) {
+                    g_report += tx("Programı ayrıntılarından aç ve karıştır; sonucu kendiliğinden yüklenir. ", "Open its program from its details and randomize; the result is loaded by itself. ");
+                }
+            }
             if (d.state == 1 && !p.skipped.empty()) {
                 std::string names;
                 for (size_t i = 0; i < p.skipped.size() && i < 4; ++i) {
                     names += (i ? ", " : "") + p.skipped[i];
                 }
-                g_report += tx("Pakette olup kopyalanmayanlar: ", "In the package but not copied: ") + names + (p.skipped.size() > 4 ? "… " : ". ");
+                g_report += tx("Pakette olup kullanılmayanlar: ", "In the package but not used: ") + names + (p.skipped.size() > 4 ? "… " : ". ");
             }
         }
     }
@@ -187,7 +269,7 @@ void poll_install()
 
 } // namespace
 
-std::vector<fs::path> pick_paths(bool folders, const wchar_t* title, bool images)
+std::vector<fs::path> pick_paths(bool folders, const wchar_t* title, bool saves)
 {
     std::vector<fs::path> out;
     IFileOpenDialog* dlg = nullptr;
@@ -196,12 +278,12 @@ std::vector<fs::path> pick_paths(bool folders, const wchar_t* title, bool images
     }
     DWORD opts = 0;
     dlg->GetOptions(&opts);
-    dlg->SetOptions(opts | (images ? 0 : FOS_ALLOWMULTISELECT) | (folders ? FOS_PICKFOLDERS : 0));
+    dlg->SetOptions(opts | (saves ? 0 : FOS_ALLOWMULTISELECT) | (folders ? FOS_PICKFOLDERS : 0));
     dlg->SetTitle(title);
     if (!folders) {
-        const COMDLG_FILTERSPEC mods[] = { { L"Mod (.dll, .exe, .zip, .7z, .rar, .bin)", L"*.dll;*.exe;*.zip;*.7z;*.rar;*.bin" } };
-        const COMDLG_FILTERSPEC pictures[] = { { tx(L"Resim (.png, .jpg, .bmp)", L"Image (.png, .jpg, .bmp)"), L"*.png;*.jpg;*.jpeg;*.bmp" } };
-        dlg->SetFileTypes(1, images ? pictures : mods);
+        const COMDLG_FILTERSPEC mods[] = { { L"Mod (.dll, .exe, .zip, .7z, .rar, .bin)", L"*.dll;*.exe;*.zip;*.7z;*.rar;*.bin;*.sl2;*.co2" } };
+        const COMDLG_FILTERSPEC save_files[] = { { tx(L"Kayıt dosyası ya da arşivi (.sl2, .co2, .zip, .7z, .rar)", L"Save file or its archive (.sl2, .co2, .zip, .7z, .rar)"), L"*.sl2;*.co2;*.zip;*.7z;*.rar" } };
+        dlg->SetFileTypes(1, saves ? save_files : mods);
     }
     IShellItemArray* items = nullptr;
     if (SUCCEEDED(dlg->Show(g.hwnd)) && SUCCEEDED(dlg->GetResults(&items))) {
@@ -224,11 +306,8 @@ std::vector<fs::path> pick_paths(bool folders, const wchar_t* title, bool images
     return out;
 }
 
-void install_paths(const std::vector<fs::path>& paths)
+static void install_items(std::vector<InstallItem> items)
 {
-    if (paths.empty()) {
-        return;
-    }
     if (!g.game_dir) {
         g.message = tx("Önce oyun klasörünü seç.", "Choose the game folder first.");
         return;
@@ -241,12 +320,34 @@ void install_paths(const std::vector<fs::path>& paths)
         g.message = tx("Mod yedeği geri yüklenirken mod kurulamaz.", "Mods cannot be installed while a mod backup is being restored.");
         return;
     }
-    g.tab = TabMods; // a game-folder install switches to "Harici Modlar" when it finishes
-    std::vector<InstallItem> items;
-    for (const auto& path : paths) {
-        items.push_back({ path, false, {} });
+    if (!items[0].save_only) {
+        g.tab = TabMods; // a game-folder install switches to "Harici Modlar" when it finishes
     }
     queue_install(std::move(items));
+}
+
+static void add_paths(const std::vector<fs::path>& paths, bool save_only)
+{
+    std::vector<InstallItem> items;
+    for (const auto& path : paths) {
+        if (is_save_file(path)) { // no mod: its characters are offered
+            g.imports.push_back({ { path }, {} });
+            continue;
+        }
+        items.push_back({ path, false, {}, {} });
+        items.back().save_only = save_only;
+    }
+    if (!items.empty()) {
+        install_items(std::move(items));
+    }
+}
+
+void install_paths(const std::vector<fs::path>& paths) { add_paths(paths, false); }
+void import_paths(const std::vector<fs::path>& paths) { add_paths(paths, true); }
+
+void install_nexus_file(const fs::path& file, int mod, const std::string& version)
+{
+    install_items({ { file, false, {}, {}, mod, version, true } });
 }
 
 void draw_install_progress()
@@ -257,7 +358,7 @@ void draw_install_progress()
     static double done_at = -10;
     const double clock = ImGui::GetTime();
     if (was_on && !g_job) {
-        done_at = clock; // finished: the card stays a moment and celebrates
+        done_at = g_celebrate ? clock : -10; // finished: the card stays a moment and celebrates
     }
     was_on = g_job != nullptr;
     const float done_age = ui::animations ? (float)(clock - done_at) : 99.0f;
@@ -346,44 +447,10 @@ void open_mods_folder()
     ShellExecuteW(g.hwnd, L"open", mods.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-void draw_add_button()
-{
-    if (ui::button(tx("Mod ekle", "Add mod"), !g.running)) {
-        ImGui::OpenPopup("add_menu");
-    }
-    const float u = ImGui::GetFontSize() / 17.0f;
-    const float w = 260 * u;
-    // Its own spacing: the sidebar's tighter style would carry over.
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * u, 14 * u));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * u, 8 * u));
-    if (ui::begin_popup("add_menu")) {
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14 * u, (40 * u - ImGui::GetFontSize()) * 0.5f));
-        ui::set_next_button_width(w);
-        const bool file = ui::button(tx("Dosya seç…", "Choose file…"));
-        ui::set_next_button_width(w);
-        const bool folder = ui::button(tx("Klasör seç…", "Choose folder…"));
-        ImGui::PopStyleVar();
-        ImGui::PushFont(ui::small_font());
-        ui::text2(".dll, .exe, .zip, .7z, .rar");
-        ui::text2(tx("Ya da pencereye sürükleyip bırak.", "Or drag and drop it onto the window."));
-        ImGui::PopFont();
-        if (file || folder) {
-            ImGui::CloseCurrentPopup();
-        }
-        ui::end_popup();
-        if (file) {
-            install_paths(pick_paths(false, tx(L"Kurulacak modu seç", L"Choose the mod to install")));
-        } else if (folder) {
-            install_paths(pick_paths(true, tx(L"Kurulacak mod klasörünü seç", L"Choose the mod folder to install")));
-        }
-    }
-    ImGui::PopStyleVar(2);
-}
-
 // "Oyunu Başlat" waits for Steam when it is closed (the game cannot start without it) and reports a game that quits
 // within seconds instead of failing silently (spec/SPEC-delta-v4.md §0).
 namespace {
-enum class Launch { Idle, WaitSteam, Started } g_launch = Launch::Idle;
+enum class Launch { Idle, Preparing, WaitSteam, Started } g_launch = Launch::Idle;
 double g_launch_at = 0;
 bool g_launch_coop = false; // this launch goes through Seamless Co-op's launcher
 HANDLE g_launch_process = nullptr;
@@ -469,9 +536,46 @@ void start_game()
     g_launch_at = clock_now();
 }
 
+void note(const std::string& said)
+{
+    if (!said.empty()) {
+        g_backup_note += (g_backup_note.empty() ? "" : "  ") + said;
+    }
+}
+
+// The mods are ready: the game, or Steam first.
+void go_on_starting()
+{
+    launch_trace(std::string("click: steam installed=") + (mgr::steam_installed() ? "1" : "0") + " running=" + (mgr::steam_running() ? "1" : "0")
+        + " process=" + (mgr::steam_process_up() ? "1" : "0") + " game=" + u8(g.game_dir->native()));
+    if (mgr::steam_running()) {
+        start_game();
+    } else if (!mgr::steam_installed()) {
+        set_message(tx("Steam bulunamadı. Elden Ring Steam ile çalışır; Steam'i kurup giriş yap.", "Steam was not found. Elden Ring runs through Steam; install Steam and sign in."));
+    } else {
+        mgr::open_steam();
+        g_launch = Launch::WaitSteam;
+        g_launch_at = clock_now();
+        set_message(tx("Steam açılıyor; giriş yapılınca oyun kendiliğinden başlayacak.", "Opening Steam; the game will start by itself once you sign in."));
+    }
+}
+
+// Making the combined mods ready mostly takes no time: only a longer wait is shown.
+bool long_preparing() { return g_launch == Launch::Preparing && clock_now() - g_launch_at > 0.2; }
+
 void poll_launch()
 {
     const double now = clock_now();
+    if (g_launch == Launch::Preparing) {
+        if (std::string said; merge_launch_ready(said)) {
+            note(said);
+            g_launch = Launch::Idle;
+            go_on_starting();
+        } else if (long_preparing()) {
+            g.message = tx("Birleştirilmiş modlar yeniden hazırlanıyor; oyun sonra kendiliğinden başlayacak.", "The combined mods are being made again; the game will start by itself afterwards.");
+        }
+        return;
+    }
     if (g_launch == Launch::WaitSteam && mods_busy()) {
         return; // the game starts once the mods are written
     }
@@ -538,23 +642,29 @@ void launch_poll()
 static double g_close_at = 0;
 static constexpr double k_close_wait = 10;
 
-const char* launch_label()
+const char* launch_label(const char* idle)
 {
     if (g.running) {
         return g_close_at && ImGui::GetTime() - g_close_at > k_close_wait ? tx("Zorla kapat", "Force close") : tx("Oyunu Kapat", "Close Game");
     }
-    return g_launch == Launch::WaitSteam ? tx("Steam bekleniyor…", "Waiting for Steam…") : tx("Oyunu Başlat", "Start Game");
+    return g_launch == Launch::WaitSteam ? tx("Steam bekleniyor…", "Waiting for Steam…")
+        : long_preparing()               ? tx("Modlar hazırlanıyor…", "Preparing mods…")
+        : idle                           ? idle
+                                         : tx("Oyunu Başlat", "Start Game");
 }
 
 bool launch_waiting()
 {
-    return g_launch == Launch::WaitSteam;
+    return g_launch == Launch::WaitSteam || g_launch == Launch::Preparing;
 }
 
 bool mods_busy()
 {
-    return g_job != nullptr || mod_restore_running();
+    return g_job != nullptr || mod_restore_running() || g_launch == Launch::Preparing;
 }
+
+static std::optional<mgr::UpdateRisk> g_update_risk; // what the "game was updated" question shows
+static bool g_ask_update = false, g_update_accepted = false;
 
 static void begin_launch()
 {
@@ -566,25 +676,24 @@ static void begin_launch()
         g.message = tx("Seamless Co-op güncellenirken oyun başlatılamaz; bitmesini bekle.", "The game cannot start while Seamless Co-op is being updated; wait for it to finish.");
         return;
     }
-    g_backup_note = auto_backup_before_launch(); // a failed backup does not stop the launch
-    // A crash search switches mods on and off: rebuilding the merged mod under it would change what is being tested.
-    if (!crash_hunt_active() && (g_launch_coop || g.eac.state != mgr::EacState::On)) { // with EAC no mod loads
-        if (const std::string merge = merge_before_launch(); !merge.empty()) {
-            g_backup_note += (g_backup_note.empty() ? "" : "  ") + merge;
+    if (!g_update_accepted && !crash_hunt_active() && (g_launch_coop || g.eac.state != mgr::EacState::On)
+        && (g.loader == mgr::LoaderState::Installed || g.loader == mgr::LoaderState::Outdated)) {
+        g_update_risk = mgr::update_risk(*g.game_dir, g_launch_coop ? g.coop_mods : g.mods, g.log.game_version, g.game_exe_version, g.originals_dir);
+        if (g_update_risk) {
+            g_ask_update = true; // the answer comes back here with g_update_accepted
+            return;
         }
     }
-    launch_trace(std::string("click: steam installed=") + (mgr::steam_installed() ? "1" : "0") + " running=" + (mgr::steam_running() ? "1" : "0")
-        + " process=" + (mgr::steam_process_up() ? "1" : "0") + " game=" + u8(g.game_dir->native()));
-    if (mgr::steam_running()) {
-        start_game();
-    } else if (!mgr::steam_installed()) {
-        set_message(tx("Steam bulunamadı. Elden Ring Steam ile çalışır; Steam'i kurup giriş yap.", "Steam was not found. Elden Ring runs through Steam; install Steam and sign in."));
-    } else {
-        mgr::open_steam();
-        g_launch = Launch::WaitSteam;
-        g_launch_at = clock_now();
-        set_message(tx("Steam açılıyor; giriş yapılınca oyun kendiliğinden başlayacak.", "Opening Steam; the game will start by itself once you sign in."));
+    g_backup_note = auto_backup_before_launch(); // a failed backup does not stop the launch
+    // A crash search switches mods on and off: rebuilding the merged mod under it would change what is being tested.
+    if (crash_hunt_active() || (!g_launch_coop && g.eac.state == mgr::EacState::On)) { // with EAC no mod loads
+        go_on_starting();
+        return;
     }
+    note(randomizer_before_launch(g_launch_coop)); // first: its result is merged too
+    merge_launch_begin();
+    g_launch = Launch::Preparing; // poll_launch goes on from here
+    g_launch_at = clock_now();
 }
 
 void launch_clicked()
@@ -708,10 +817,10 @@ LogLine explain(const std::string& line)
 {
     const auto p = split_tabs(line);
     auto at = [&](size_t i) { return i < p.size() ? p[i] : std::string(); };
-    if (p[0] == "SESSION") return { tx("OTURUM", "SESSION"), tx("Oyun açıldı  ·  ", "Game started  ·  ") + at(1) + "  ·  loader " + at(2) + (at(3).empty() ? "" : tx("  ·  oyun ", "  ·  game ") + at(3)), line, ui::col::gold };
+    if (p[0] == "SESSION") return { tx("OTURUM", "SESSION"), tx("Oyun açıldı  ·  ", "Game started  ·  ") + at(1) + tx("  ·  loader ") + at(2) + (at(3).empty() ? "" : tx("  ·  oyun ", "  ·  game ") + at(3)), line, ui::col::gold };
     if (p[0] == "LOADED") return { tx("YÜKLENDİ", "LOADED"), at(1) + tx("  ·  DLL mod çalışıyor", "  ·  DLL mod running"), line, ui::col::green };
     if (p[0] == "FAILED") return { tx("HATA", "ERROR"), at(1) + tx(" yüklenemedi  ·  Windows hata kodu ", " failed to load  ·  Windows error code ") + at(2), line, ui::col::red };
-    if (p[0] == "FILES") return { "MOD", at(1) + "  ·  " + at(2) + tx_n((size_t)atoi(at(2).c_str()), " dosya oyuna verilecek", " file passed to the game", " files passed to the game"), line, ui::col::green };
+    if (p[0] == "FILES") return { tx("MOD"), at(1) + "  ·  " + at(2) + tx_n((size_t)atoi(at(2).c_str()), " dosya oyuna verilecek", " file passed to the game", " files passed to the game"), line, ui::col::green };
     if (p[0] == "DISABLED") return { tx("KAPALI", "OFF"), at(1) + tx("  ·  kapalı olduğu için yüklenmedi", "  ·  not loaded because it is off"), line, ui::col::text2 };
     if (p[0] == "HOOKFAIL") {
         return { tx("UYARI", "WARNING"), at(2) == "pattern not found" ? at(1) + tx(" oyunda bulunamadı (oyun güncellendi mi?): o dosyalar değiştirilemez", " was not found in the game (was the game updated?): those files cannot be replaced")
@@ -774,34 +883,73 @@ void build_log_lines()
 std::string build_report()
 {
     std::string r = tx("Elden Mod Manager sorun raporu\n", "Elden Mod Manager problem report\n");
+    r += std::string("Elden Mod Manager ") + mgr::k_manager_version + "  ·  " + mgr::windows_version() + "\n";
     r += tx("Oyun sürümü: ", "Game version: ") + (g.game_version.empty() ? std::string(tx("bilinmiyor", "unknown")) : g.game_version) + "\n";
     const char* loader[] = { tx("kurulu değil", "not installed"), tx("kurulu", "installed"), tx("eski sürüm", "old version"), tx("başka bir dinput8.dll", "another dinput8.dll") };
-    r += std::string("Loader: ") + loader[(int)g.loader] + (g.bundled_version ? tx("  (pakette ", "  (bundled ") + mgr::version_string(g.bundled_version) + ")" : "") + "\n";
+    const bool held = g.loader == mgr::LoaderState::Missing && g.eac.state == mgr::EacState::On && g.game_dir && fs::exists(*g.game_dir / L"dinput8.dll.disabled");
+    r += std::string(tx("Loader: ")) + (held ? tx("EAC açık olduğu için kapalı", "off because EAC is on") : loader[(int)g.loader]) + (g.bundled_version ? tx("  (pakette ", "  (bundled ") + mgr::version_string(g.bundled_version) + ")" : "") + "\n";
     const char* eac[] = { tx("açık", "on"), tx("kapalı", "off"), tx("bozuk", "broken") };
-    r += std::string("Anti-cheat: ") + eac[(int)g.eac.state] + "\n";
+    r += std::string(tx("Anti-cheat: ")) + eac[(int)g.eac.state] + "\n";
     r += tx("\nModlar (", "\nMods (") + std::to_string(g.mods.size()) + "):\n";
     for (const auto& m : g.mods) {
         const char* last[] = { tx("görülmedi", "not seen"), tx("yüklendi", "loaded"), tx("hata", "error") };
-        r += "- " + m.name + "  [" + (m.kind == mgr::ModKind::Dll ? "DLL" : tx("dosya modu", "file mod")) + ", " + (m.enabled ? tx("açık", "on") : tx("kapalı", "off"))
+        const std::string version = mod_version(m);
+        r += "- " + m.name + (version.empty() ? "" : " " + version) + "  [" + (m.kind == mgr::ModKind::Dll ? "DLL" : tx("dosya modu", "file mod")) + ", " + (m.enabled ? tx("açık", "on") : tx("kapalı", "off"))
             + tx(", son oturum: ", ", last session: ") + last[(int)m.last] + "]";
         if (auto c = g.conflict_count.find(m.name); c != g.conflict_count.end() && m.kind == mgr::ModKind::Files) {
             r += "  " + std::to_string(c->second) + tx_n((size_t)c->second, " dosya çakışıyor", " file conflict", " file conflicts");
         }
         r += "\n";
     }
+    rescan_external();
+    if (!g.external.empty()) {
+        r += tx("\nHarici modlar (", "\nExternal mods (") + std::to_string(g.external.size()) + "):\n";
+        for (const auto& m : g.external) {
+            r += "- " + m.name + "  [" + (m.enabled ? tx("açık", "on") : tx("kapalı", "off")) + "]\n";
+        }
+    }
     if (g.log.crash) {
         const auto& c = *g.log.crash;
         r += tx("\nSon çökme: ", "\nLast crash: ") + mgr::crash_code_text(c.code) + "  ·  " + c.module + (c.mod.empty() ? "" : tx("  ·  sebep olabilecek mod: ", "  ·  mod that may be the cause: ") + c.mod) + "\n";
     }
     r += tx("\nSon oturum günlüğü:\n", "\nLast session log:\n") + g.log_text;
-    wchar_t home[MAX_PATH * 2];
-    if (DWORD n = GetEnvironmentVariableW(L"USERPROFILE", home, (DWORD)std::size(home)); n && n < std::size(home)) {
-        const std::string h = u8(std::wstring(home, n));
-        for (size_t at = 0; !h.empty() && (at = r.find(h, at)) != std::string::npos; at += 13) {
-            r.replace(at, h.size(), "%USERPROFILE%");
+    return mgr::hide_user(r);
+}
+
+// The report as a zip on the desktop, ready to attach: the text above, the loader's log and its settings. Passwords are in none of them.
+static bool share_report(std::string& said)
+{
+    const auto text_of = [](const fs::path& p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), {});
+    };
+    const std::string report = build_report();
+    ImGui::SetClipboardText(report.c_str());
+    std::vector<std::pair<std::wstring, std::string>> files { { L"report.txt", report } };
+    if (g.game_dir) {
+        for (const wchar_t* name : { L"mod_loader_log.txt", L"mod_loader_config.ini" }) {
+            if (std::string text = text_of(*g.game_dir / name); !text.empty()) {
+                files.push_back({ name, std::move(text) });
+            }
         }
     }
-    return r;
+    PWSTR desktop = nullptr;
+    fs::path zip;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &desktop))) {
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        wchar_t name[80];
+        swprintf(name, std::size(name), L"Elden Mod Manager report %04d-%02d-%02d %02d%02d%02d.zip", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+        zip = fs::path(desktop) / name;
+    }
+    CoTaskMemFree(desktop);
+    if (zip.empty() || !mgr::save_report(zip, files)) {
+        said = tx("Dosya yazılamadı; rapor yalnızca panoya kopyalandı", "Could not write the file; the report was only copied to the clipboard");
+        return false;
+    }
+    ShellExecuteW(g.hwnd, L"open", L"explorer.exe", (L"/select,\"" + zip.native() + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+    said = tx("Rapor masaüstüne kaydedildi ve panoya kopyalandı", "Report saved to the desktop and copied to the clipboard");
+    return true;
 }
 
 void draw_log(float height)
@@ -823,19 +971,19 @@ void draw_log(float height)
         ImGui::Dummy(ImVec2(0, gap));
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::floor((ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(label).x) * 0.5f - ImGui::GetStyle().FramePadding.x));
         if (ui::button(label)) {
-            ImGui::SetClipboardText(build_report().c_str());
-            g.message = tx("Sorun raporu panoya kopyalandı.", "Problem report copied to the clipboard.");
+            share_report(g.message);
         }
-        ui::item_tooltip(tx("Sürümleri ve mod listesini panoya kopyalar; yapıştırıp mod yapımcısına gönderebilirsin.", "Copies the versions and mod list to the clipboard; you can paste it into a message to a mod author."));
+        ui::item_tooltip(tx("Sürümleri, mod listesini, günlüğü ve loader ayarlarını masaüstünde bir zip dosyasına koyar; mod yapımcısına gönderebilirsin. Windows kullanıcı adın gizlenir, şifreler eklenmez.", "Puts the versions, mod list, log and loader settings into a zip file on your desktop, ready to send to a mod author. Your Windows user name is hidden and no passwords are included."));
         ui::end_card();
         return;
     }
     // Copy feedback stays in this header line: a message card above would push the log and lose its place.
     static double copied_at = -10;
     static const char* copied = "";
+    static bool copied_ok = true;
     ImGui::AlignTextToFramePadding();
     if (ImGui::GetTime() - copied_at < 2.0) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::green));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(copied_ok ? ui::col::green : ui::col::orange));
         ImGui::TextUnformatted(copied);
         ImGui::PopStyleColor();
     } else {
@@ -847,14 +995,16 @@ void draw_log(float height)
     ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(copy_all).x - ImGui::CalcTextSize(report).x - pad2 * 2
         - ImGui::GetStyle().ItemSpacing.x);
     if (ui::button(report)) {
-        ImGui::SetClipboardText(build_report().c_str());
-        copied = tx("Sorun raporu panoya kopyalandı", "Problem report copied to the clipboard");
+        static std::string said;
+        copied_ok = share_report(said);
+        copied = said.c_str();
         copied_at = ImGui::GetTime();
     }
-    ui::item_tooltip(tx("Sürümleri, mod listesini ve son oturumu panoya kopyalar; yapıştırıp mod yapımcısına gönderebilirsin. Kullanıcı klasörün gizlenir.", "Copies the versions, mod list and last session to the clipboard; you can paste it into a message to a mod author. Your user folder is hidden."));
+    ui::item_tooltip(tx("Sürümleri, mod listesini, günlüğü ve loader ayarlarını masaüstünde bir zip dosyasına koyar; mod yapımcısına gönderebilirsin. Windows kullanıcı adın gizlenir, şifreler eklenmez.", "Puts the versions, mod list, log and loader settings into a zip file on your desktop, ready to send to a mod author. Your Windows user name is hidden and no passwords are included."));
     ImGui::SameLine();
     if (ui::button(copy_all)) {
         ImGui::SetClipboardText(g.log_text.c_str());
+        copied_ok = true;
         copied = tx("Günlüğün tamamı panoya kopyalandı", "Whole log copied to the clipboard");
         copied_at = ImGui::GetTime();
     }
@@ -874,6 +1024,7 @@ void draw_log(float height)
         const float h = ImGui::CalcTextSize(shown.c_str(), nullptr, false, wrap).y;
         if (ImGui::Selectable("##line", false, 0, ImVec2(0, h))) {
             ImGui::SetClipboardText(l.raw.c_str());
+            copied_ok = true;
             copied = tx("Satır panoya kopyalandı", "Line copied to the clipboard");
             copied_at = ImGui::GetTime();
         }
@@ -917,11 +1068,87 @@ void draw_drop_overlay()
     dl->AddText(ImVec2((size.x - ss.x) * 0.5f, size.y * 0.5f + ss.y * 0.4f), ui::col::text2, sub);
 }
 
+// The game was updated since the last session with mods: said before the game starts, not after it crashed.
+static void draw_update_warning()
+{
+    if (g_ask_update) {
+        g_ask_update = false;
+        ImGui::OpenPopup("game_updated");
+    }
+    center_popup();
+    if (!ImGui::BeginPopupModal("game_updated", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        return;
+    }
+    constexpr size_t k_shown = 8;
+    const mgr::UpdateRisk& r = *g_update_risk;
+    popup_title(tx("Oyunun sürümü değişti", "The game version changed"));
+    ui::text2((tx("Modlarla son oturum: ", "Last session with mods: ") + r.from + tx("  ·  şimdi: ", "  ·  now: ") + r.to).c_str());
+    ui::text2(tx("Bu modlar yeni sürümle çalışmayabilir. Oyun açılmazsa ya da çökerse modların yeni sürümüne bak ya da onları kapat.",
+        "These mods may not work with it. If the game does not open or crashes, look for a newer version of them or turn them off."));
+    const auto rest = [](size_t n) {
+        if (n > k_shown) {
+            ui::text2(("+ " + std::to_string(n - k_shown)).c_str());
+        }
+    };
+    const bool wrap = ui::push_dialog_wrap();
+    if (!r.regulations.empty()) {
+        ImGui::Dummy(ImVec2(0, 4));
+        ui::text2(tx("Oyun ayarları başka bir sürüm için yapılmış:", "Game values made for another version:"));
+        for (size_t i = 0; i < r.regulations.size() && i < k_shown; ++i) {
+            ui::bullet_text((r.regulations[i].first + (r.regulations[i].second.empty() ? "" : "  ·  " + data_version_name(r.regulations[i].second))).c_str());
+        }
+        rest(r.regulations.size());
+    }
+    if (!r.dlls.empty()) {
+        ImGui::Dummy(ImVec2(0, 4));
+        ui::text2(tx("DLL modları (güncelleme gerekebilir):", "DLL mods (may need an update):"));
+        for (size_t i = 0; i < r.dlls.size() && i < k_shown; ++i) {
+            ui::bullet_text(r.dlls[i].c_str());
+        }
+        rest(r.dlls.size());
+    }
+    if (wrap) {
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::Dummy(ImVec2(0, 4));
+    if (ui::primary_button(tx("Yine de başlat", "Start anyway"))) {
+        ImGui::CloseCurrentPopup();
+        g_update_accepted = true;
+        begin_launch();
+        g_update_accepted = false;
+    }
+    ImGui::SameLine();
+    if (!r.regulations.empty()) {
+        if (ui::button(tx("Güncelle", "Bring up to date"))) {
+            ImGui::CloseCurrentPopup();
+            open_merge_window();
+        }
+        ui::item_tooltip(tx("\"Modları birleştir\" penceresini açar: modun değişiklikleri oyununun sürümüne taşınır.", "Opens \"Combine mods\": the mod's changes are carried over to your game's version."));
+        ImGui::SameLine();
+    }
+    if (ui::cancel_button(tx("Vazgeç", "Cancel"))) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 void draw_modals()
 {
     draw_config_editor();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui::dialog_padding());
-    if (!g.pending.empty() && !ImGui::IsPopupOpen("overwrite")) {
+    if (const auto chosen = draw_option_chooser()) {
+        const PendingChoice c = g.choosing.front();
+        g.choosing.erase(g.choosing.begin());
+        if (chosen->empty()) {
+            mgr::discard_install(c.plan);
+        } else {
+            queue_install({ { c.path, false, c.plan, *chosen } });
+        }
+    }
+    draw_unknown_package();
+    draw_save_import();
+    draw_update_warning();
+    if (!g.pending.empty() && !ImGui::IsPopupOpen("overwrite") && !ImGui::IsPopupOpen("choose_option")) {
         ImGui::OpenPopup("overwrite");
     }
     center_popup();
@@ -930,16 +1157,30 @@ void draw_modals()
             const mgr::InstallPlan p = g.pending.front();
             const bool risky = !p.programs.empty();
             popup_title(risky ? tx("Güvenlik uyarısı: \"", "Security warning: \"") + p.name + tx("\" program içeriyor", "\" contains programs")
-                : p.exists    ? "\"" + p.name + tx("\" zaten kurulu", "\" is already installed")
-                              : "\"" + p.name + tx("\": kurmadan önce bak", "\": check before installing"));
+                : p.exists    ? quote_open() + p.name + tx("\" zaten kurulu", "\" is already installed")
+                              : quote_open() + p.name + tx("\": kurmadan önce bak", "\": check before installing"));
             if (p.own_regulation) {
-                ui::text2(tx("Kendi regulation.bin dosyasını getiriyor: eşya ve düşman değerlerini değiştirir, aynı anda yalnız birininki geçerli olur.",
-                    "It brings its own regulation.bin: that changes item and enemy values, and only one mod's can apply."));
+                ui::text2(p.clash_joinable // the clashes below say how to use both
+                        ? tx("Kendi regulation.bin dosyasını getiriyor: eşya ve düşman değerlerini değiştirir.", "It brings its own regulation.bin: that changes item and enemy values.")
+                        : tx("Kendi regulation.bin dosyasını getiriyor: eşya ve düşman değerlerini değiştirir. Böyle iki mod birlikte ancak \"Modları birleştir\" ile çalışır.",
+                              "It brings its own regulation.bin: that changes item and enemy values. Two such mods only work together through \"Combine mods\"."));
+            }
+            if (!p.made_for.empty()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
+                const bool wrap = ui::push_dialog_wrap();
+                ImGui::TextUnformatted((tx("Oyun verisi ", "It was made for game data ") + data_version_name(p.made_for) + tx(" için yapılmış, sende ", ", yours is ")
+                    + data_version_name(installed_data_version()) + tx(" var.", ".")).c_str());
+                if (wrap) {
+                    ImGui::PopTextWrapPos();
+                }
+                ImGui::PopStyleColor();
+                ui::text2(tx("Kurduktan sonra \"Modları birleştir\" onu oyununun sürümüne taşır.", "Once it is installed, \"Combine mods\" brings it up to date with your game."));
             }
             if (!p.clash_mods.empty()) {
                 std::string names;
                 for (const auto& n : p.clash_mods) {
-                    names += (names.empty() ? "" : ", ") + n;
+                    const auto m = std::find_if(g.mods.begin(), g.mods.end(), [&](const mgr::ModEntry& e) { return e.name == n; });
+                    names += (names.empty() ? "" : ", ") + (m == g.mods.end() ? n : shown_name(*m));
                 }
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
                 const bool wrap = ui::push_dialog_wrap();
@@ -948,10 +1189,22 @@ void draw_modals()
                     ImGui::PopTextWrapPos();
                 }
                 ImGui::PopStyleColor();
-                ui::text2(tx("Çakışan dosyada listede önde olan modunki kullanılır.", "For a clashing file, the mod higher in priority wins."));
+                std::string wins = tx("Çakışan dosyada listede önde olan modunki kullanılır.", "For a clashing file, the mod higher in priority wins.");
+                if (p.clash_joinable == p.clash_files) {
+                    wins += tx_n(p.clash_files, " Kurduktan sonra \"Modları birleştir\" bunları birleştirebilir.", " Once it is installed, \"Combine mods\" can join this file.",
+                        " Once it is installed, \"Combine mods\" can join these files.");
+                } else if (p.clash_joinable) {
+                    const std::string n = std::to_string(p.clash_joinable);
+                    wins += tx(" Kurduktan sonra \"Modları birleştir\" bunların ", " Once it is installed, \"Combine mods\" can join ") + n + tx(" tanesini birleştirebilir.", " of these files.");
+                }
+                ui::text2(wins.c_str());
+            }
+            if (p.randomizer) {
+                ui::text2(tx("Bu bir Randomizer: oyunu karıştıran bir program, bu yüzden içinde program olması normal.", "This is a Randomizer: a program that shuffles the game, so it is normal that it contains programs."));
+            } else if (risky) {
+                ui::text2(tx("Bir mod genellikle program ya da betik gerektirmez; virüsler de böyle gelir.", "A mod usually needs no program or script; viruses arrive this way too."));
             }
             if (risky) {
-                ui::text2(tx("Bir mod genellikle program ya da betik gerektirmez; virüsler de böyle gelir.", "A mod usually needs no program or script; viruses arrive this way too."));
                 ui::text2(tx("Yalnızca indirdiğin yere güveniyorsan kur. Emin değilsen dosyayı VirusTotal'da kontrol et.", "Install only if you trust where you got it. If unsure, check the file on VirusTotal."));
                 ImGui::Dummy(ImVec2(0, 4));
                 for (size_t i = 0; i < p.programs.size() && i < 8; ++i) {
@@ -973,14 +1226,17 @@ void draw_modals()
                 }
             }
             if (p.exists) {
+                if (p.randomizer) {
+                    ui::text2(tx("Son karıştırman ve ayarların yerinde kalır.", "Your last result and your settings stay."));
+                }
                 ui::text2(p.game_folder || p.kind == mgr::ModKind::Dll ? tx("Program dosyaları yenilensin mi? Ayar dosyaların korunur.", "Replace the program files? Your settings files are kept.")
-                                        : tx("Eski dosyalar silinip yenisi kurulsun mu?", "Delete the old files and install the new ones?"));
+                                        : tx("Yenisi bunun yerine kurulsun mu? Şimdiki sürüm saklanır; mod ayrıntılarındaki \"Önceki sürüm\" ile geri dönersin.", "Install the new one in its place? The version you have now is kept; \"Previous version\" in the mod's details brings it back."));
             }
             ImGui::Dummy(ImVec2(0, 4));
             const char* go = p.exists ? tx("Üzerine yaz", "Overwrite") : tx("Yine de kur", "Install anyway");
             if (risky ? ui::danger_button(go) : ui::primary_button(go)) {
                 g.pending.erase(g.pending.begin());
-                queue_install({ { {}, true, p } });
+                queue_install({ { {}, true, p, {} } });
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();

@@ -1,5 +1,5 @@
 // Installer file, shortcut and registry work (setup_core.h). Tests: tests/setup_tests.cpp (files and shortcuts only).
-#include "lang.h"
+#include "manager/lang.h"
 #include "setup/setup_core.h"
 
 #define WIN32_LEAN_AND_MEAN

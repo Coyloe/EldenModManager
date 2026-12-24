@@ -26,6 +26,8 @@ inline uint32_t level_of(const std::array<uint32_t, 8>& stats)
 }
 
 constexpr uint32_t k_fake_menu_len = 0x1800;
+constexpr uint32_t k_fake_version = 0xC4;
+constexpr size_t k_fake_id_at = 0x216282; // of the account number in a slot's data; real ones are not aligned either
 
 inline size_t fake_summary_at(int slot)
 {
@@ -36,7 +38,7 @@ inline size_t fake_summary_at(int slot)
 inline size_t write_slot(std::vector<uint8_t>& b, int slot, const FakeChar& c)
 {
     const size_t data = save::k_slot_base + slot * save::k_slot_stride + 16;
-    put_u32(b, data, 0xC4); // version
+    put_u32(b, data, k_fake_version);
     size_t p = data + 0x20;
     for (uint32_t k = 0; k < 0x1400; ++k) {
         const uint32_t kind = k % 4;
@@ -60,6 +62,7 @@ inline std::vector<uint8_t> fake_save(uint64_t steam_id, const std::vector<FakeC
     memcpy(b.data(), "BND4", 4);
     put_u32(b, 0x0C, save::k_blocks);
     const size_t profile = save::k_profile; // offsets count from the block start, MD5 included
+    put_u32(b, profile + 0x10, k_fake_version);
     put_u64(b, profile + 0x14, steam_id);
     put_u32(b, profile + 0x160, k_fake_menu_len);
     for (int i = 0; i < save::k_slots && i < (int)chars.size(); ++i) {
@@ -68,6 +71,7 @@ inline std::vector<uint8_t> fake_save(uint64_t steam_id, const std::vector<FakeC
         }
         b[profile + 0x164 + k_fake_menu_len + i] = 1;
         write_slot(b, i, chars[i]);
+        put_u64(b, save::k_slot_base + i * save::k_slot_stride + 16 + k_fake_id_at, steam_id);
         const size_t sum = fake_summary_at(i);
         put_name(b, sum, chars[i].name);
         put_u32(b, sum + 0x22, level_of(chars[i].stats));

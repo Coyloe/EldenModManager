@@ -1,9 +1,11 @@
 // Archives through Windows' own libarchive (System32\archiveint.dll), the library behind tar.exe. tar.exe itself
 // crashes or renames files when a name has letters outside the PC's code page; the library's wide functions do not.
 // tar.exe is still used where the library is missing.
+#include "manager/core/disk.h"
 #include "manager/core/manager_core.h"
 
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 
 namespace mgr {
@@ -25,6 +27,7 @@ struct Lib {
     const wchar_t* (*entry_path_w)(void*);
     const char* (*entry_path)(void*);
     unsigned short (*entry_type)(void*);
+    int64_t (*entry_size)(void*);
     void* (*write_new)();
     int (*write_zip)(void*);
     int (*write_options)(void*, const char*);
@@ -64,6 +67,7 @@ struct Lib {
         get(entry_path_w, "archive_entry_pathname_w");
         get(entry_path, "archive_entry_pathname");
         get(entry_type, "archive_entry_filetype");
+        get(entry_size, "archive_entry_size");
         get(write_new, "archive_write_new");
         get(write_zip, "archive_write_set_format_zip");
         get(write_options, "archive_write_set_options");
@@ -167,7 +171,54 @@ bool add_entry(void* a, const fs::path& file, const std::wstring& name, bool dir
     return ok;
 }
 
+// To be closed with read_free, also when it could not be opened.
+void* open_to_read(const fs::path& archive, bool& ok)
+{
+    const Lib& l = lib();
+    void* a = l.read_new();
+    l.read_all_formats(a);
+    l.read_all_filters(a);
+    // Names in a zip that are not marked UTF-8 are in the DOS code page: tar.exe wrote them so, and so do older tools.
+    l.read_options(a, ("zip:hdrcharset=CP" + std::to_string(GetOEMCP())).c_str());
+    ok = l.read_open(a, archive.c_str(), 1u << 16) == k_ok;
+    return a;
+}
+
 } // namespace
+
+bool list_archive(const fs::path& archive, const std::function<bool(const std::wstring& name, uint64_t size, bool folder)>& each)
+{
+    const Lib& l = lib();
+    if (!l.ok) {
+        return false;
+    }
+    bool ok = false;
+    void* a = open_to_read(archive, ok);
+    while (ok) {
+        void* e = nullptr;
+        const int r = l.read_next(a, &e);
+        if (r == k_eof) {
+            break;
+        }
+        ok = r == k_ok || r == k_warn;
+        if (ok && !each(entry_name(e), (uint64_t)std::max<int64_t>(0, l.entry_size(e)), (l.entry_type(e) & k_type_mask) == k_directory)) {
+            break;
+        }
+    }
+    l.read_free(a);
+    return ok;
+}
+
+uint64_t unpacked_size(const fs::path& archive)
+{
+    const auto start = std::chrono::steady_clock::now();
+    uint64_t sum = 0;
+    list_archive(archive, [&](const std::wstring&, uint64_t size, bool folder) {
+        sum += folder ? 0 : on_disk(size);
+        return std::chrono::steady_clock::now() - start < std::chrono::seconds(2);
+    });
+    return sum;
+}
 
 bool extract_archive(const fs::path& archive, const fs::path& to)
 {
@@ -175,12 +226,8 @@ bool extract_archive(const fs::path& archive, const fs::path& to)
     if (!l.ok) {
         return run_tar(L"-xf \"" + archive.native() + L"\" -C \"" + to.native() + L"\"");
     }
-    void* a = l.read_new();
-    l.read_all_formats(a);
-    l.read_all_filters(a);
-    // Names in a zip that are not marked UTF-8 are in the DOS code page: tar.exe wrote them so, and so do older tools.
-    l.read_options(a, ("zip:hdrcharset=CP" + std::to_string(GetOEMCP())).c_str());
-    bool ok = l.read_open(a, archive.c_str(), 1u << 16) == k_ok;
+    bool ok = false;
+    void* a = open_to_read(archive, ok);
     std::vector<char> buf(1u << 18);
     while (ok) {
         void* e = nullptr;

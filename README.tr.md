@@ -16,12 +16,13 @@
 
 ## Neler yapabilirsiniz?
 
-- **Modlar:** pencereye sürükleyip kurun, tek tıkla açıp kapatın, sıralayın, klasör ve profil yapın, aynı oyun verisini (`regulation.bin`) değiştiren modları birleştirin, hepsini yedekleyin.
+- **Modlar:** pencereye sürükleyip kurun, tek tıkla açıp kapatın, sıralayın, klasör ve profil yapın, aynı oyun verisini (`regulation.bin`), yazıları, hareketleri, menüleri ya da efektleri değiştiren modları birleştirin, hepsini yedekleyin.
 - **İnceleme:** modun değiştirdiği teçhizatı 3D görün, çakışan dosyaları bulun.
 - **Çökmeler:** modların yarısını kapata kapata sorunlu modu bulun.
 - **Kayıtlar:** elle ya da oyun açılışında otomatik yedekleyin, geri yükleyin, rün ve nitelikleri düzenleyin.
 - **Eşya ve co-op:** oyundaki karakterinize eşya verin; Seamless Co-op şifresi ve ayarları (mod pakete dahil değildir).
-- **Yeni:** co-op için ayrı mod listesi ve arkadaşlarla karşılaştırma için davet kodu; modlar, ayarlar ve kayıtlar için geri yükleme noktaları; oturum geçmişi.
+- **Co-op listesi:** co-op için ayrı mod listesi ve arkadaşlarla karşılaştırma için davet kodu; geri yükleme noktaları ve oturum geçmişi.
+- **Yeni (1.4.0):** Basitleştirilmiş Çince; Nexus'taki "Mod Manager Download" düğmesi ve mod güncellemeleri (kendi API anahtarınızla); modun neyi değiştirdiğini gösteren liste; önceki sürüme dönme; başka bir kayıttan karakter ekleme; Randomizer desteği; sorun raporu.
 - **Oyun:** yükleyiciyi tek tıkla kurun, Easy Anti-Cheat'i kapatıp açın, oyunu başlatın.
 
 ## Kurulum

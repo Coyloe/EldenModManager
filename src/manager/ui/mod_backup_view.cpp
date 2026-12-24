@@ -1,4 +1,4 @@
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "rs_bridge.h"
 #include "theme.h"

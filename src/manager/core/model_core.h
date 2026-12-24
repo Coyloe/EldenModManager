@@ -13,6 +13,8 @@ using View = std::span<const uint8_t>;
 
 // zlib stream (2-byte header + deflate) with a known output size; nullopt when damaged or larger than expected.
 std::optional<Bytes> inflate_zlib(View in, size_t expected_size);
+// Only the first bytes of such a stream; in may be cut off behind them.
+std::optional<Bytes> inflate_start(View in, size_t size);
 // "DCX\0" container: DFLT and ZSTD are unpacked here, KRAK needs the game's own oo2core_6_win64.dll (oodle_dll).
 std::optional<Bytes> dcx_decompress(View in, const fs::path& oodle_dll);
 
@@ -21,6 +23,7 @@ struct BinderFile {
     View data;        // into the binder's buffer
 };
 std::vector<BinderFile> read_bnd4(View in); // empty when not a BND4
+uint8_t binder_format(View bnd);            // which fields its file headers have; bnd: at least 0x40 bytes of one
 
 struct Texture {
     struct Mip {

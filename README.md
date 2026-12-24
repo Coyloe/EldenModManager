@@ -37,7 +37,10 @@
 - Drag in a `.dll`, `.exe`, `.zip`, `.7z`, `.rar` or a folder
 - One-click on / off; removed files go to the Recycle Bin
 - Load order decides which mod wins
-- **Combine mods** merges mods that change the same game data (`regulation.bin`)
+- **Combine mods** merges mods that change the same game data (`regulation.bin`), texts, movesets, menus or effects
+- Choose which version to install when a package holds several
+- Go back to the version an update replaced
+- Works with the Item and Enemy Randomizer and the Fog Gate Randomizer (not included)
 - Search, favorites, folders, notes and **profiles**
 - Back up all mods into one zip
 
@@ -45,7 +48,9 @@
 <td width="50%" valign="top">
 
 ### 🔍 Insight
-- **3D view** of the equipment a mod changes
+- **3D view** of the equipment a mod changes, and a **What it changes** list
+- The mod's picture and description from its Nexus page
+- A warning before the first launch after a game update
 - See which files two mods both change, turn off single files
 - Separate save file for mods that need one
 - **External Mods** finds mods installed some other way and warns about setups that will not work
@@ -58,7 +63,8 @@
 ### 🩺 Crashes
 - **Find crash** turns half the mods off, asks, and repeats until it has a suspect
 - Names the DLL mod whose code was running, when it can
-- **Log** of the last game session
+- **Log** of the last game session, and why a DLL mod did not load in plain words
+- **Report a problem** puts a report on the desktop; your Windows name and Steam ID are taken out
 
 </td>
 <td valign="top">
@@ -68,6 +74,7 @@
 - Restore any backup; the current save is kept first
 - Edit runes and stats, level is calculated
 - Copy, move or delete characters between slots
+- Bring in a character from another save file
 
 </td>
 </tr>
@@ -87,7 +94,7 @@
 - One-click loader install with a three-step guide
 - Easy Anti-Cheat off for modding, on to play online
 - Start and close the game; opens Steam if needed
-- Text size, language and window behavior
+- English, Turkish and Simplified Chinese; text size and window behavior
 - Restore points for mods, settings and saves; session history
 
 </td>
@@ -131,10 +138,11 @@ Turn Easy Anti-Cheat back on with the Anti-cheat switch. Mods are then disabled.
 
 | | GitHub | Nexus Mods |
 |---|:---:|:---:|
-| All features above | ✅ | ✅ |
-| Update checks for your mods (GitHub links) and the manager | ✅ | — |
+| All features above | ✅ | ✅ *(without pictures from mod pages)* |
+| Update checks for your mods (Nexus and GitHub) and the manager | ✅ | — |
+| **Mod Manager Download** button on Nexus Mods, with your own API key | ✅ | — |
 | Downloads and updates Seamless Co-op for you | ✅ | — *(opens its page)* |
-| Internet access | only for the two rows above | never |
+| Internet access | only for the rows above | never |
 
 ## Build from source
 

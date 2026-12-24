@@ -1,10 +1,11 @@
 // EldenModManager-Setup.exe: installs, updates and (as uninstall.exe /uninstall) removes the manager. The manager files
 // ride along as RCDATA resources (setup.rc); the window uses the manager's own host and theme.
-#include "lang.h"
-#include "contract.h"
+#include "manager/lang.h"
+#include "manager_version.h"
 #include "manager/ui/host.h"
 #include "manager/ui/theme.h"
 #include "setup/setup_core.h"
+#include "manager/core/nexus.h"
 
 #include <fstream>
 #include <imgui.h>
@@ -66,7 +67,7 @@ void install()
         || (g_start_menu && !setup::create_shortcut(setup::start_menu_shortcut(), exe))) {
         g_error = tx("Dosyalar kuruldu ama kısayol oluşturulamadı.", "The files were installed but the shortcut could not be created.");
     }
-    if (!setup::register_uninstall(g_dir, LOADER_VERSION_STR, total)) {
+    if (!setup::register_uninstall(g_dir, MANAGER_VERSION_STR, total)) {
         g_error = tx("Dosyalar kuruldu ama Uygulamalar listesine eklenemedi.", "The files were installed but could not be added to the Apps list.");
     }
     g_step = Step::Done;
@@ -97,6 +98,7 @@ void uninstall()
     DeleteFileW(setup::desktop_shortcut().c_str());
     DeleteFileW(setup::start_menu_shortcut().c_str());
     setup::unregister_uninstall();
+    mgr::nxm_give_back(); // Nexus links go back to the program that opened them before
     g_step = Step::Done;
 }
 
@@ -139,7 +141,7 @@ void draw_ask()
 {
     const bool update = installed();
     const std::string subtitle = g_uninstall ? std::string(tx("Kaldırma", "Uninstall"))
-        : std::string(update ? tx("Güncelleme  ·  sürüm ", "Update  ·  version ") : tx("Kurulum  ·  sürüm ", "Setup  ·  version ")) + LOADER_VERSION_STR;
+        : std::string(update ? tx("Güncelleme  ·  sürüm ", "Update  ·  version ") : tx("Kurulum  ·  sürüm ", "Setup  ·  version ")) + MANAGER_VERSION_STR;
     draw_header(subtitle.c_str());
     ui::begin_card("body", ImVec2(0, 0), true);
     ImGui::PushTextWrapPos(0); // the serif runs wider than the old face: sentences wrap inside the card
@@ -231,7 +233,7 @@ void frame()
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 {
-    lang::english = !lang::system_is_turkish();
+    lang::use(lang::system_code());
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i) {

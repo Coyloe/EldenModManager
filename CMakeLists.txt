@@ -29,18 +29,21 @@ target_compile_definitions(zstd PRIVATE ZSTD_DISABLE_ASM) # the only assembly fi
 # The Nexus edition never goes online: no update checks and no downloads, pages open in the browser.
 option(EMM_OFFLINE "Build the Nexus edition" OFF)
 if(EMM_OFFLINE)
-    set(UPDATE_VIEWS src/manager/ui/offline_views.cpp)
+    set(UPDATE_VIEWS src/manager/ui/offline_views.cpp src/manager/ui/updates_view.cpp)
 else()
-    set(UPDATE_VIEWS src/manager/ui/updates_view.cpp src/manager/ui/self_update_view.cpp src/manager/ui/coop_update_view.cpp)
+    set(UPDATE_VIEWS src/manager/ui/updates_view.cpp src/manager/ui/self_update_view.cpp src/manager/ui/coop_update_view.cpp src/manager/ui/nexus_view.cpp src/manager/ui/page_view.cpp)
 endif()
 add_library(manager_core STATIC src/manager/core/game.cpp src/manager/core/mods.cpp src/manager/core/config.cpp src/manager/core/library.cpp src/manager/core/profiles.cpp
-    src/manager/core/conflicts.cpp src/manager/core/install.cpp src/manager/core/archive.cpp src/manager/core/mod_config.cpp
+    src/manager/core/conflicts.cpp src/manager/core/install.cpp src/manager/core/package.cpp src/manager/core/randomizer.cpp src/manager/core/archive.cpp src/manager/core/mod_config.cpp
     src/manager/core/external.cpp src/manager/core/eac.cpp src/manager/core/save_format.cpp src/manager/core/save_manager.cpp
     src/manager/core/save_editor.cpp src/manager/core/preview.cpp
     src/manager/core/updates.cpp src/manager/core/mod_backup.cpp src/manager/core/coop.cpp src/manager/core/coop_update.cpp src/manager/core/coop_share.cpp src/manager/core/restore_point.cpp src/manager/core/souls_archive.cpp src/manager/core/flver.cpp
-    src/manager/core/regulation.cpp src/manager/core/regulation_merge.cpp src/manager/core/merged_mod.cpp)
+    src/manager/core/regulation.cpp src/manager/core/regulation_merge.cpp src/manager/core/originals.cpp src/manager/core/merged_mod.cpp
+    src/manager/core/binder_edit.cpp src/manager/core/dcx_write.cpp src/manager/core/game_archive.cpp src/manager/core/text_merge.cpp src/manager/core/pack_merge.cpp src/manager/core/tae_merge.cpp src/manager/core/update_risk.cpp
+    src/manager/core/previous.cpp src/manager/core/nexus.cpp src/manager/core/nxm_handler.cpp src/manager/core/report.cpp src/manager/core/load_help.cpp
+    src/manager/core/json.cpp src/manager/core/disk.cpp src/manager/core/downloads.cpp src/manager/core/lang_zh.cpp src/manager/core/mod_facts.cpp)
 target_include_directories(manager_core PUBLIC src)
-target_link_libraries(manager_core PUBLIC loader_util zstd version bcrypt windowscodecs ole32 shell32)
+target_link_libraries(manager_core PUBLIC loader_util zstd version bcrypt crypt32 windowscodecs ole32 shell32 advapi32)
 if(EMM_OFFLINE)
     target_compile_definitions(manager_core PUBLIC EMM_OFFLINE)
 else()
@@ -50,12 +53,13 @@ endif()
 # Installer logic (src/setup): files, shortcuts, Settings > Apps entry.
 add_library(setup_core STATIC src/setup/setup_core.cpp)
 target_include_directories(setup_core PUBLIC src)
-target_link_libraries(setup_core PUBLIC ole32 shell32 uuid advapi32)
+target_link_libraries(setup_core PUBLIC manager_core ole32 shell32 uuid advapi32)
 
 add_executable(manager_tests tests/manager_tests.cpp tests/setup_tests.cpp tests/external_tests.cpp tests/conflict_tests.cpp tests/install_tests.cpp tests/model_tests.cpp tests/preview_tests.cpp tests/crash_tests.cpp tests/eac_tests.cpp tests/save_tests.cpp
     tests/save_manager_tests.cpp tests/save_editor_tests.cpp tests/library_tests.cpp tests/profile_tests.cpp tests/update_tests.cpp tests/integrity_tests.cpp tests/mod_config_tests.cpp tests/mod_backup_tests.cpp tests/coop_tests.cpp tests/extras_tests.cpp
-    tests/regulation_tests.cpp)
+    tests/regulation_tests.cpp tests/originals_tests.cpp tests/text_merge_tests.cpp tests/pack_merge_tests.cpp tests/option_tests.cpp tests/package_tests.cpp tests/randomizer_tests.cpp tests/previous_tests.cpp tests/nexus_tests.cpp tests/help_tests.cpp tests/lang_tests.cpp tests/facts_tests.cpp)
 target_link_libraries(manager_tests PRIVATE manager_core setup_core)
+target_compile_definitions(manager_tests PRIVATE EMM_SOURCE_DIR="${CMAKE_SOURCE_DIR}") # tests/lang_tests.cpp reads the texts
 add_dependencies(manager_tests dinput8) # tests read the freshly built loader's version
 
 # Copied over start_protected_game.exe while EAC is off (spec/SPEC-delta-v3.md). Ships next to the manager.
@@ -109,6 +113,17 @@ END
     add_dependencies(manager_tests fx_${product})
 endforeach()
 
+# A DLL mod that needs another DLL (tests/help_tests.cpp).
+file(WRITE ${CMAKE_BINARY_DIR}/fx_gone.cpp "extern \"C\" __declspec(dllexport) int fx_gone() { return 1; }
+")
+file(WRITE ${CMAKE_BINARY_DIR}/fx_needs.cpp "extern \"C\" __declspec(dllimport) int fx_gone();
+extern \"C\" __declspec(dllexport) int fx_needs() { return fx_gone(); }
+")
+add_library(fx_gone SHARED ${CMAKE_BINARY_DIR}/fx_gone.cpp)
+add_library(fx_needs SHARED ${CMAKE_BINARY_DIR}/fx_needs.cpp)
+target_link_libraries(fx_needs PRIVATE fx_gone)
+add_dependencies(manager_tests fx_needs)
+
 set(IMGUI_DIR third_party/imgui)
 add_library(imgui STATIC ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp
     ${IMGUI_DIR}/imgui_widgets.cpp ${IMGUI_DIR}/backends/imgui_impl_win32.cpp ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp)
@@ -121,7 +136,7 @@ add_custom_command(OUTPUT ${INTEGRITY_H}
     DEPENDS dinput8 eac_off_stub ${CMAKE_SOURCE_DIR}/tools/make_integrity.cmake)
 
 add_executable(EldenModManager WIN32 ${INTEGRITY_H} src/manager/ui/main.cpp src/manager/ui/host.cpp src/manager/ui/app.cpp src/manager/ui/shell.cpp src/manager/ui/theme.cpp src/manager/ui/theme_frames.cpp src/manager/ui/text_widgets.cpp src/manager/ui/fonts.cpp src/manager/ui/mod_view.cpp src/manager/ui/mod_list.cpp src/manager/ui/mod_dialogs.cpp src/manager/ui/mod_scan.cpp src/manager/ui/config_view.cpp
-    src/manager/ui/actions.cpp src/manager/ui/external_view.cpp src/manager/ui/eac_view.cpp src/manager/ui/saves_view.cpp src/manager/ui/save_editor_view.cpp src/manager/ui/preview_view.cpp src/manager/ui/model_view.cpp src/manager/ui/model_gpu.cpp src/manager/ui/items_view.cpp src/manager/ui/easter_egg.cpp src/manager/ui/crash_hunt.cpp src/manager/ui/guide.cpp src/manager/ui/mod_backup_view.cpp src/manager/ui/coop_view.cpp src/manager/ui/coop_share_view.cpp src/manager/ui/extras_view.cpp src/manager/ui/merge_view.cpp ${UPDATE_VIEWS} src/manager/ui/unroll.cpp src/manager/ui/settings_view.cpp src/manager/ui/rs_bridge.cpp src/manager/ui/settings_profiles.cpp src/manager/ui/manager.rc)
+    src/manager/ui/actions.cpp src/manager/ui/external_view.cpp src/manager/ui/eac_view.cpp src/manager/ui/saves_view.cpp src/manager/ui/save_editor_view.cpp src/manager/ui/save_import_view.cpp src/manager/ui/preview_view.cpp src/manager/ui/model_view.cpp src/manager/ui/model_gpu.cpp src/manager/ui/items_view.cpp src/manager/ui/easter_egg.cpp src/manager/ui/crash_hunt.cpp src/manager/ui/guide.cpp src/manager/ui/mod_backup_view.cpp src/manager/ui/coop_view.cpp src/manager/ui/coop_share_view.cpp src/manager/ui/extras_view.cpp src/manager/ui/merge_view.cpp src/manager/ui/option_view.cpp src/manager/ui/randomizer_view.cpp src/manager/ui/package_view.cpp src/manager/ui/previous_view.cpp src/manager/ui/facts_view.cpp ${UPDATE_VIEWS} src/manager/ui/unroll.cpp src/manager/ui/settings_view.cpp src/manager/ui/rs_bridge.cpp src/manager/ui/settings_profiles.cpp src/manager/ui/manager.rc)
 # Screens written in Rust (ui_rs\): a static library with no crates of its own, drawn through src/manager/ui/rs_bridge.cpp.
 find_program(CARGO cargo HINTS "$ENV{USERPROFILE}/.cargo/bin" REQUIRED)
 file(GLOB_RECURSE UI_RS_SRC ${CMAKE_SOURCE_DIR}/ui_rs/src/*.rs)

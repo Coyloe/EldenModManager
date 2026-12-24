@@ -1,11 +1,12 @@
 // "Harici Modlar": mods in the game folder that this manager did not install (core: external.cpp).
 // Toggle renames to/from .disabled, Kaldır sends the files to the Recycle Bin; ModEngine2 rows are read-only.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "theme.h"
 
 #include <algorithm>
 #include <imgui.h>
+#include <imgui_internal.h> // ScrollToItem
 
 // Motion helpers: mod_view.cpp (fade/slide, time-based ease-out cubic) and mod_scan.cpp (animated section).
 bool anim_on();
@@ -21,6 +22,7 @@ using mgr::ExternalKind;
 using mgr::ExternalMod;
 
 char g_query[128];
+bool g_typing = false; // the search box has the keyboard
 
 // Gold flash (400 ms) on the row just switched; rows stagger in (25 ms apart, first 12, 6px, 180 ms) when the page opens.
 std::string g_flash_name;
@@ -35,7 +37,7 @@ const char* kind_name(ExternalKind k)
     case ExternalKind::Tool: return tx("Araç", "Tool");
     case ExternalKind::Library: return tx("Kütüphane", "Library");
     case ExternalKind::UnknownDll: return "DLL";
-    case ExternalKind::Executable: return "Program";
+    case ExternalKind::Executable: return tx("Program");
     case ExternalKind::ModEngine2: return "ModEngine2";
     }
     return "";
@@ -321,6 +323,21 @@ void draw_list(float width, float height)
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float slide = 6.0f * (ImGui::GetFontSize() / 17.0f);
     std::optional<ExternalMod> flip; // applied after the table: the rescan replaces g.external, which the rows still read
+    std::vector<size_t> rows; // as shown, for the arrow keys
+    int chosen = -1;
+    for (size_t i = 0; i < g.external.size(); ++i) {
+        if (visible(g.external[i]) && fold(g.external[i].name).find(query) != std::wstring::npos) {
+            chosen = is_selected(g.external[i]) ? (int)rows.size() : chosen;
+            rows.push_back(i);
+        }
+    }
+    const int key_row = ui::list_key(chosen, (int)rows.size(), g_typing);
+    if (key_row >= 0) {
+        g.ext_selected = g.external[rows[key_row]].name;
+        g.ext_selected_kind = g.external[rows[key_row]].kind;
+    } else if (chosen >= 0 && !g.running && can_toggle(g.external[rows[chosen]]) && ui::list_enter()) {
+        flip = g.external[rows[chosen]];
+    }
     for (size_t i = 0; i < g.external.size(); ++i) {
         const auto& m = g.external[i];
         if (!visible(m) || fold(m.name).find(query) == std::wstring::npos) {
@@ -345,6 +362,9 @@ void draw_list(float width, float height)
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0)); // the hit box stays inside the row
         const bool picked = ImGui::Selectable("##row", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0, row_h));
         ImGui::PopStyleVar();
+        if (key_row >= 0 && rows[key_row] == i) {
+            ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
+        }
         ui::row_hover(is_selected(m));
         if (picked) {
             g.ext_selected = m.name;
@@ -407,7 +427,9 @@ void draw_list_column(float width, float height)
 {
     ImGui::BeginGroup();
     if (!g.external.empty()) {
-        height -= draw_search_box(g_query, sizeof(g_query), width).height;
+        const SearchBox box = draw_search_box(g_query, sizeof(g_query), width);
+        height -= box.height;
+        g_typing = box.active;
     }
     draw_list(width, height);
     ImGui::EndGroup();

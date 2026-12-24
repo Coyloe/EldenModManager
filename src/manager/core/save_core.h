@@ -99,6 +99,10 @@ constexpr uint32_t k_min_stat_sum = k_level_base + 1; // level 1: the lowest the
 std::string set_slot_values(std::vector<uint8_t>& bytes, int slot, uint32_t runes, const std::array<uint32_t, 8>& stats);
 // Slot data and summary from -> to, which becomes active; move also marks from empty. Same file = same Steam ID.
 std::string copy_slot(std::vector<uint8_t>& bytes, int from, int to, bool move);
+// A character of another save file, often another account's: slot from of source -> slot to, with this save's Steam ID in it.
+std::string import_slot(std::vector<uint8_t>& bytes, const std::vector<uint8_t>& source, int from, int to);
+// The paid content an active slot was saved with: without it the game may refuse to open the character.
+std::vector<std::string> slot_needs(const std::vector<uint8_t>& bytes, int slot);
 // Marks an active slot empty (the profile's active byte), as the game's own delete does.
 std::string delete_slot(std::vector<uint8_t>& bytes, int slot);
 // Backs up the file on disk as "editor-oncesi", then write_save_safely.

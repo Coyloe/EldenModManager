@@ -1,5 +1,5 @@
 #include "manager/core/merged_mod.h"
-#include "lang.h"
+#include "manager/lang.h"
 #include "manager/core/manager_core.h"
 
 #include <algorithm>
@@ -217,8 +217,7 @@ bool set_coop_enabled(const fs::path& game_dir, const ModEntry& mod, bool enable
         return false;
     }
     // A mod that may be inside the merged one changed: the merged one goes off or comes back with it.
-    std::error_code ec;
-    if (it->kind == ModKind::Files && !is_merged_mod(*it) && fs::is_regular_file(it->path / L"regulation.bin", ec)) {
+    if (it->kind == ModKind::Files && !is_merged_mod(*it) && has_merge_files(it->path)) {
         return sync_coop_merged(game_dir, true);
     }
     return true;
@@ -374,6 +373,57 @@ bool set_savefile(const fs::path& game_dir, const std::string& mod_name, const s
     return write_text(config_file(game_dir), set_section_lines(read_text(config_file(game_dir)), "savefile", lines));
 }
 
+std::vector<std::string> part_owners(const Ini& ini, const std::string& entry)
+{
+    std::vector<std::string> out;
+    if (const std::string* v = ini_get(ini, "part_of", entry)) {
+        for (size_t from = 0; from < v->size();) {
+            const size_t to = std::min(v->find('|', from), v->size());
+            if (std::string name = trim(std::string_view(*v).substr(from, to - from)); !name.empty()) {
+                out.push_back(std::move(name));
+            }
+            from = to + 1;
+        }
+    }
+    return out;
+}
+
+static std::string owners_line(const std::vector<std::string>& owners)
+{
+    std::string out;
+    for (const auto& o : owners) {
+        out += (out.empty() ? "" : "|") + o; // no file name can hold a '|'
+    }
+    return out;
+}
+
+bool set_part_owners(const fs::path& game_dir, const std::string& entry, const std::vector<std::string>& owners)
+{
+    return set_config_key(game_dir, "part_of", entry, owners.empty() ? std::nullopt : std::optional(owners_line(owners)));
+}
+
+std::vector<fs::path> mod_parts(const fs::path& game_dir, const Ini& ini, const ModEntry& mod)
+{
+    std::vector<fs::path> out;
+    const auto parts = ini.find("part_of");
+    if (mod.kind != ModKind::Dll || parts == ini.end()) {
+        return out;
+    }
+    for (const auto& [name, _] : parts->second) {
+        const auto owners = part_owners(ini, name);
+        const std::wstring w = wide(name);
+        const fs::path f = game_dir / L"mods" / w;
+        std::error_code ec;
+        // The config is only text: a line of it must not reach another mod's DLL or folder, or anything outside mods\.
+        const bool plain = !w.empty() && w.find_first_of(L"\\/:") == std::wstring::npos && w.find_last_not_of(L". ") == w.size() - 1
+            && _wcsicmp(f.extension().c_str(), L".dll") != 0 && !fs::exists(f.native() + L".dll", ec);
+        if (plain && fs::exists(f, ec) && std::any_of(owners.begin(), owners.end(), [&](const std::string& o) { return _stricmp(o.c_str(), mod.name.c_str()) == 0; })) {
+            out.push_back(f);
+        }
+    }
+    return out;
+}
+
 static constexpr const wchar_t* k_config_exts[] = { L".ini", L".toml", L".json", L".cfg" }; // config a mod keeps beside its .dll
 
 bool remove_mod(const fs::path& game_dir, const ModEntry& mod, bool to_recycle_bin)
@@ -394,6 +444,20 @@ bool remove_mod(const fs::path& game_dir, const ModEntry& mod, bool to_recycle_b
     const Ini before = read_ini(config_file(game_dir));
     const auto was = scan_mods(game_dir, before, SessionLog {});
     const std::string line = off_line(was, mod);
+    // The other DLL mods that still look for a part of this one.
+    const auto left = [&](const std::string& part) {
+        auto owners = part_owners(before, part);
+        std::erase_if(owners, [&](const std::string& o) {
+            return _stricmp(o.c_str(), mod.name.c_str()) == 0
+                || std::none_of(was.begin(), was.end(), [&](const ModEntry& m) { return m.kind == ModKind::Dll && _stricmp(m.name.c_str(), o.c_str()) == 0; });
+        });
+        return owners;
+    };
+    for (const auto& part : mod_parts(game_dir, before, mod)) {
+        if (left(u8(part.filename().native())).empty()) {
+            paths.push_back(part);
+        }
+    }
     if (!delete_paths(paths, to_recycle_bin)) {
         return false;
     }
@@ -405,6 +469,15 @@ bool remove_mod(const fs::path& game_dir, const ModEntry& mod, bool to_recycle_b
     if (mod.kind == ModKind::Dll) {
         for (const char* section : { "loadorder", "required", "load_after", "load_before" }) {
             text = without_keys(text, ini, section, { mod.name, mod.name + ".dll" });
+        }
+        if (const auto parts = ini.find("part_of"); parts != ini.end()) {
+            std::vector<std::string> lines;
+            for (const auto& [part, _] : parts->second) {
+                if (const auto owners = left(part); !owners.empty()) {
+                    lines.push_back(ini_key(part) + " = " + owners_line(owners));
+                }
+            }
+            text = set_section_lines(text, "part_of", lines);
         }
     } else {
         text = without_keys(text, ini, "files", { mod.name });
@@ -582,6 +655,17 @@ std::string rename_mod(const fs::path& game_dir, const ModEntry& mod, const std:
         rekey("required", { "", ".dll" }, false);
         rules("load_after");
         rules("load_before");
+        if (const auto parts = ini.find("part_of"); parts != ini.end()) { // the DLL looks for them by their own names: those stay
+            std::vector<std::string> lines;
+            for (const auto& [part, _] : parts->second) {
+                auto owners = part_owners(ini, part);
+                for (auto& o : owners) {
+                    o = _stricmp(o.c_str(), old_name.c_str()) == 0 ? new_name : o;
+                }
+                lines.push_back(ini_key(part) + " = " + owners_line(owners));
+            }
+            text = set_section_lines(text, "part_of", lines);
+        }
     } else {
         rekey("files", { "" }, false);
         rekey("savefile", { "" }, false);

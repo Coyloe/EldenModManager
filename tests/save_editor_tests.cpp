@@ -106,6 +106,77 @@ void test_copy_and_move_slots()
     CHECK(b == read_only);
 }
 
+size_t in_slot(int slot, size_t at) { return block(slot).md5_at + 16 + at; }
+
+void test_import_from_another_account()
+{
+    constexpr uint64_t k_mine = 76561198000000001ull, k_theirs = 76561198000000777ull;
+    const auto mine = fake_save(k_mine, fake_chars());
+    std::vector<FakeChar> others(3);
+    others[2] = { L"Hoarah Loux", { 60, 20, 50, 80, 14, 9, 8, 7 }, 123456, 7200 };
+    auto theirs = fake_save(k_theirs, others);
+    put_u64(theirs, in_slot(2, k_fake_id_at + 0x1CE0), k_theirs); // left there by a longer save, as in real files
+    theirs[in_slot(2, k_fake_id_at + 0x28 + 1)] = 1;              // has the DLC
+    put_md5(theirs, 2);
+    CHECK((slot_needs(theirs, 2) == std::vector<std::string> { "Shadow of the Erdtree" }) && slot_needs(mine, 0).empty() && slot_needs(theirs, 10).empty());
+
+    auto b = mine;
+    CHECK(import_slot(b, theirs, 2, 4).empty() && validate_save(b).empty());
+    const Slot s = parse_slots(b)[4], was = parse_slots(theirs)[2];
+    CHECK(s.active && s.intact && s.name == L"Hoarah Loux" && s.stats == was.stats && s.level == was.level && s.runes == 123456 && s.seconds == 7200);
+    CHECK((slot_needs(b, 4) == std::vector<std::string> { "Shadow of the Erdtree" }));
+    // The account number is the only thing in the character that differs, and it is now this save's.
+    const size_t from = in_slot(2, 0), to = in_slot(4, 0);
+    size_t differ = 0;
+    for (size_t i = 0; i < k_slot_data; ++i) {
+        const bool id = in(i, k_fake_id_at, 8) || in(i, k_fake_id_at + 0x1CE0, 8);
+        differ += !id && b[to + i] != theirs[from + i];
+    }
+    CHECK(differ == 0 && save_steam_id(b) == k_mine);
+    CHECK(memcmp(&b[in_slot(4, k_fake_id_at)], &k_mine, 8) == 0 && memcmp(&b[in_slot(4, k_fake_id_at + 0x1CE0)], &k_mine, 8) == 0);
+    // Nothing else in the save changed: its other characters, their list entries and the rest.
+    differ = 0;
+    for (size_t i = 0; i < b.size(); ++i) {
+        differ += b[i] != mine[i] && !in(i, block(4).md5_at, 16 + k_slot_data) && !in(i, s.summary, k_summary_stride) && i != s.flag && !in(i, block(10).md5_at, 16);
+    }
+    CHECK(differ == 0);
+
+    // Over another character, and from a file whose profile names a different account than its character does.
+    b = mine;
+    CHECK(import_slot(b, theirs, 2, 0).empty() && parse_slots(b)[0].name == L"Hoarah Loux");
+    auto patched = theirs;
+    put_u64(patched, k_profile + 0x14, 0);
+    put_md5(patched, 10);
+    b = mine;
+    CHECK(import_slot(b, patched, 2, 4).empty() && memcmp(&b[in_slot(4, k_fake_id_at)], &k_mine, 8) == 0);
+}
+
+void test_bad_imports_change_nothing()
+{
+    const auto mine = fake_save(76561198000000001ull, fake_chars()), theirs = fake_save(76561198000000777ull, fake_chars());
+    const auto refused = [&](const std::vector<uint8_t>& own, const std::vector<uint8_t>& source, int from, int to) {
+        auto b = own;
+        return !import_slot(b, source, from, to).empty() && b == own;
+    };
+    CHECK(refused(mine, theirs, 4, 4)); // no character there
+    CHECK(refused(mine, theirs, 0, 10) && refused(mine, theirs, 0, -1) && refused(mine, theirs, 10, 4) && refused(mine, {}, 0, 4) && refused({}, theirs, 0, 4));
+    auto bad = theirs;
+    bad[in_slot(0, 5000)] ^= 1; // damaged
+    CHECK(refused(mine, bad, 0, 4) && refused(bad, theirs, 0, 4));
+    bad = theirs;
+    put_u32(bad, in_slot(0, 0), k_fake_version + 1); // saved with a newer game
+    put_md5(bad, 0);
+    CHECK(refused(mine, bad, 0, 4));
+    bad = theirs;
+    put_u64(bad, in_slot(0, k_fake_id_at), 0); // whose it is cannot be found
+    put_md5(bad, 0);
+    CHECK(refused(mine, bad, 0, 4));
+    bad = mine;
+    put_u64(bad, k_profile + 0x14, 0); // a save that belongs to nobody yet
+    put_md5(bad, 10);
+    CHECK(refused(bad, theirs, 0, 4));
+}
+
 void test_delete_slot()
 {
     const auto original = fake_save(1, fake_chars());
@@ -150,6 +221,8 @@ void run_save_editor_tests()
     test_edit_changes_only_the_expected_bytes();
     test_bad_edits_are_refused_and_change_nothing();
     test_copy_and_move_slots();
+    test_import_from_another_account();
+    test_bad_imports_change_nothing();
     test_delete_slot();
     test_save_edits_backs_up_then_writes();
 }

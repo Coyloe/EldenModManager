@@ -1,7 +1,7 @@
 // Built-in EAC switch (spec/SPEC-delta-v3.md §1). Uses the Anti-cheat Toggler's file layout so both tools read
 // each other's state: start_protected_game.exe(.original), steam_appid.txt / _steam_appid.txt, winhttp.dll / _winhttp.dll.
 // Only these names and our own dinput8.dll are ever touched; every change runs as one undoable transaction.
-#include "lang.h"
+#include "manager/lang.h"
 #include "manager/core/manager_core.h"
 
 namespace mgr {

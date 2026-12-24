@@ -1,6 +1,7 @@
 // "Modlarım" popups: rename a mod, new / rename / delete a folder, delete a mod. Also the saves they share with the list.
-#include "lang.h"
+#include "manager/lang.h"
 #include "mod_dialogs.h"
+#include "manager/core/previous.h"
 #include "settings.h"
 #include "manager/core/profiles.h"
 #include "theme.h"
@@ -40,6 +41,7 @@ std::string carry_out()
         const bool was_selected = is_selected(d.mod);
         mgr::library_rename_mod(g.library, d.mod, name);
         updates_rename_mod(d.mod, name);
+        mgr::rename_previous(*g.game_dir, d.mod.kind, d.mod.name, name);
         save_library();
         const fs::path store = g.library_file.parent_path() / L"profiles.ini";
         if (auto profiles = mgr::load_profiles(store); profiles && !profiles->empty()) { // unreadable: left alone
@@ -88,6 +90,7 @@ std::string carry_out()
             mgr::remove_preview(g.previews_dir, d.mod.name, true);
             mgr::library_remove_mod(g.library, d.mod);
             updates_remove_mod(d.mod);
+            mgr::drop_previous(*g.game_dir, d.mod.kind, d.mod.name, true);
             g.message = d.mod.name + tx(" kaldırıldı.", " removed.");
             save_library();
             if (was_selected) {

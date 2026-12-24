@@ -76,7 +76,7 @@ static void test_install_warns_about_clashes()
     CHECK(p.error.empty() && !p.own_regulation && p.clash_files == 1 && p.clash_mods == std::vector<std::string> { "Installed" });
     touch(pkg / L"regulation.bin");
     const InstallPlan q = plan_install(game, pkg);
-    CHECK(q.own_regulation && q.clash_files == 2);
+    CHECK(q.own_regulation && q.clash_files == 2 && q.clash_joinable == 1 && !p.clash_joinable); // game values can be put together, a model cannot
 }
 
 static void test_session_history()

@@ -1,6 +1,6 @@
 // First-run guide: three steps (game folder, loader, first mod) with a button for each. It opens by itself only while a
 // step is still open and the user has not dismissed it; Ayarlar can bring it back.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "theme.h"
 

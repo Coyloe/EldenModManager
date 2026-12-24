@@ -1,5 +1,5 @@
 // Win32 + Direct3D 11 host for the ImGui UI (host.h).
-#include "lang.h"
+#include "manager/lang.h"
 #include "host.h"
 #include "theme.h"
 
@@ -288,6 +288,39 @@ bool host_in_tray()
     return g_tray;
 }
 
+constexpr ULONG_PTR k_link_tag = 0x4C4D4D45; // "EMML"
+
+static std::wstring exe_of(DWORD pid)
+{
+    wchar_t path[MAX_PATH * 4];
+    DWORD size = (DWORD)std::size(path);
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    const bool ok = p && QueryFullProcessImageNameW(p, 0, path, &size);
+    if (p) {
+        CloseHandle(p);
+    }
+    return ok ? std::wstring(path, size) : L"";
+}
+
+bool host_send_link(const wchar_t* title, const std::wstring& text)
+{
+    const std::wstring me = exe_of(GetCurrentProcessId());
+    for (HWND w = nullptr; (w = FindWindowExW(nullptr, w, title, nullptr));) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        if (me.empty() || _wcsicmp(exe_of(pid).c_str(), me.c_str()) != 0) {
+            continue;
+        }
+        AllowSetForegroundWindow(pid);
+        COPYDATASTRUCT c { k_link_tag, (DWORD)(text.size() * sizeof(wchar_t)), (void*)text.data() };
+        DWORD_PTR took = 0;
+        if (SendMessageTimeoutW(w, WM_COPYDATA, 0, (LPARAM)&c, SMTO_ABORTIFHUNG, 10000, &took) && took) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (g_tray && msg == taskbar_created_msg()) { // the hidden window would be lost without its icon
@@ -350,6 +383,22 @@ static LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_app->drop(paths);
         }
         return 0;
+    }
+    case WM_COPYDATA: {
+        const auto* c = (const COPYDATASTRUCT*)lp;
+        if (!g_app->link || !c || c->dwData != k_link_tag || !c->lpData || c->cbData > 4096 || c->cbData % sizeof(wchar_t)) {
+            return FALSE;
+        }
+        if (!g_app->link(std::wstring((const wchar_t*)c->lpData, c->cbData / sizeof(wchar_t)))) {
+            return TRUE;
+        }
+        if (g_tray) {
+            host_from_tray();
+        } else if (IsIconic(hwnd)) {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        SetForegroundWindow(hwnd);
+        return TRUE;
     }
     case k_tray_msg:
         if (LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == WM_LBUTTONDBLCLK) {

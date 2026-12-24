@@ -1,5 +1,5 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
-#include "lang.h"
+#include "manager/lang.h"
 #include "theme.h"
 
 #include <imgui_internal.h> // current window flags, default font
@@ -17,7 +17,8 @@ static void center_in_column(float w)
 
 ImVec2 dialog_padding()
 {
-    return ImVec2(24, 20) * (ImGui::GetFontSize() / 17.0f);
+    const float u = ImGui::GetFontSize() / 17.0f; // whole pixels: with a fraction ImGui's automatic size makes room for a scroll bar at some heights
+    return ImVec2(std::floor(24 * u), std::floor(20 * u));
 }
 
 void chevron(ImDrawList* dl, ImVec2 c, float r, float angle, ImU32 color)
@@ -217,19 +218,10 @@ void text2(const char* text)
     ImGui::PopStyleColor();
 }
 
-// text cut with an ellipsis to width; full text in a tooltip. secondary: grey.
-static void clipped(const std::string& text, float width, bool secondary)
+std::string cut(const std::string& text, float width)
 {
-    auto draw = [&](const char* s) {
-        if (secondary) {
-            text2(s);
-        } else {
-            ImGui::TextUnformatted(s);
-        }
-    };
     if (ImGui::CalcTextSize(text.c_str()).x <= width) {
-        draw(text.c_str());
-        return;
+        return text;
     }
     const char* ell = "…";
     const float room = width - ImGui::CalcTextSize(ell).x;
@@ -239,8 +231,19 @@ static void clipped(const std::string& text, float width, bool secondary)
             --n;
         } while (n > 0 && (text[n] & 0xC0) == 0x80); // keep UTF-8 sequences whole
     }
-    draw((text.substr(0, n) + ell).c_str());
-    if (ImGui::IsItemHovered()) {
+    return text.substr(0, n) + ell;
+}
+
+// text cut with an ellipsis to width; full text in a tooltip. secondary: grey.
+static void clipped(const std::string& text, float width, bool secondary)
+{
+    const std::string shown = cut(text, width);
+    if (secondary) {
+        text2(shown.c_str());
+    } else {
+        ImGui::TextUnformatted(shown.c_str());
+    }
+    if (shown != text && ImGui::IsItemHovered()) {
         tooltip(text.c_str());
     }
 }

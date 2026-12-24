@@ -1,6 +1,6 @@
 #include "restore_point.h"
 #include "coop.h"
-#include "lang.h"
+#include "manager/lang.h"
 
 #include <algorithm>
 #include <cstdio>

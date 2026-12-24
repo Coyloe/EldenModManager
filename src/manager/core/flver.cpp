@@ -1,5 +1,5 @@
 // FLVER2 meshes (layout as documented by SoulsFormats; our own reader) and model loading from part/chr binders.
-#include "lang.h"
+#include "manager/lang.h"
 #include "manager/core/model_core.h"
 
 #include <algorithm>

@@ -15,3 +15,8 @@ struct Regulation {
 std::optional<Regulation> read_regulation(const fs::path& file, std::string& error);
 // Writes beside the target first, so a failure never leaves a half file. Empty on success, else the reason.
 std::string write_regulation(const fs::path& file, const Regulation& reg);
+
+// Only the version, from the start of the file: cheap enough to ask for every mod. "" when it is no regulation.bin.
+std::string regulation_version(const fs::path& file);
+// "11730034" -> "1.17.3", as the game shows it; "?" when it is no version.
+std::string data_version_name(const std::string& version);

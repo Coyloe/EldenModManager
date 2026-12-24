@@ -1,5 +1,5 @@
 // The "Co-op" tab: Seamless Co-op's ersc_settings.ini as controls, and starting the game with its launcher.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "manager/core/coop.h"
 #include "settings.h"
@@ -151,7 +151,8 @@ void draw_coop(float height)
     const char* const subs[] = { tx("Modlar", "Mods"), tx("Arkadaşlar", "Friends"), tx("Ayarlar", "Settings") };
     ui::segmented("coop_sub", &g_sub, subs, 3);
     const ImVec2 below = ImGui::GetCursorPos();
-    const char* const start = launch_waiting() ? tx("Steam bekleniyor…", "Waiting for Steam…") : tx("Co-op ile başlat", "Start with co-op");
+    const char* const idle = tx("Co-op ile başlat", "Start with co-op");
+    const char* const start = launch_waiting() ? launch_label(idle) : idle;
     const char* const hunt = tx("Çökmeyi bul", "Find crash");
     const float pad2 = ImGui::GetStyle().FramePadding.x * 2, button_y = row.y + ui::beside_tabs_y();
     float x = right - ImGui::CalcTextSize(start).x - pad2;
@@ -222,7 +223,7 @@ void draw_coop(float height)
     switch_row("skip_splash_screens", tx("Açılış logolarını geç", "Skip the intro logos"));
     switch_row("append_steam_id_to_players", tx("Oyuncu adının yanında Steam kimliği", "Show Steam ID next to player names"));
     if (const auto it = g_edit.find("overhead_player_display"); it != g_edit.end()) {
-        const char* const shows[] = { "Normal", tx("Hiçbir şey", "Nothing"), "Ping", tx("Seviye", "Level"), tx("Ölüm sayısı", "Death count"), tx("Seviye ve ping", "Level and ping") };
+        const char* const shows[] = { tx("Normal"), tx("Hiçbir şey", "Nothing"), tx("Ping"), tx("Seviye", "Level"), tx("Ölüm sayısı", "Death count"), tx("Seviye ve ping", "Level and ping") };
         int v = std::clamp(std::atoi(it->second.c_str()), 0, 5);
         ui::row_label(tx("Baş üstü göstergesi", "Overhead player display"), column);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);

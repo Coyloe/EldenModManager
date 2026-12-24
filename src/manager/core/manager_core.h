@@ -15,6 +15,10 @@ bool run_tar(const std::wstring& args);
 // Unpacks a zip, 7z or rar into an existing folder, whatever letters its names have. An entry that would land outside
 // the folder fails the whole archive.
 bool extract_archive(const fs::path& archive, const fs::path& to);
+// Every entry's name, unpacked size and whether it is a folder, without unpacking; each stops it with false. False: unreadable.
+bool list_archive(const fs::path& archive, const std::function<bool(const std::wstring& name, uint64_t size, bool folder)>& each);
+// The room its files take once unpacked. Too low when listing takes over two seconds (some .rar files must be unpacked for it).
+uint64_t unpacked_size(const fs::path& archive);
 // Packs these files and folders of base into a new zip.
 bool pack_zip(const fs::path& base, const std::vector<std::wstring>& names, const fs::path& zip);
 
@@ -24,6 +28,7 @@ std::vector<fs::path> parse_steam_libraries(std::string_view vdf);
 // Game folder (the one holding eldenring.exe) in the first library that has it.
 std::optional<fs::path> find_game_in_libraries(const std::vector<fs::path>& libraries);
 // Registry Steam path -> libraryfolders.vdf -> game folder.
+std::optional<fs::path> steam_dir(); // where Steam itself is
 std::optional<fs::path> find_game_dir();
 
 struct FileVersion {
@@ -93,6 +98,7 @@ struct PlaySession {
 // Every session in the history file and the current log, newest first, at most 30.
 std::vector<PlaySession> parse_session_history(std::string_view text);
 std::vector<PlaySession> read_session_history(const fs::path& game_dir);
+std::vector<std::string> loaded_mods(const SessionLog& log, const Ini& ini); // names of the mods that ran in that session
 
 enum class ModKind { Dll, Files };
 enum class LastSession { NotSeen, Loaded, Failed };
@@ -112,7 +118,7 @@ struct ModEntry {
 std::vector<ModEntry> scan_mods(const fs::path& game_dir, const Ini& ini, const SessionLog& log);
 
 // --- mod_config.cpp ---
-// The settings files a mod ships: .ini / .toml beside its DLL (same name) or inside its folder.
+// The settings files a mod ships: .ini / .toml beside its DLL (same name, or its part) or inside its folder.
 std::vector<fs::path> mod_config_files(const ModEntry& mod);
 // The text with "\n" line ends; nullopt when the file is missing, over 256 KiB or not plain text (UTF-16).
 std::optional<std::string> read_config_text(const fs::path& file);
@@ -120,6 +126,20 @@ std::optional<std::string> read_config_text(const fs::path& file);
 std::string write_config_text(const fs::path& file, const std::string& text);
 
 // --- install.cpp ---
+// One of several versions in a package ("Black", "White"), each a folder that would install on its own.
+struct InstallOption {
+    std::string name;                // the folder, as a path from the package's top: "Body / Black"
+    fs::path dir;
+    std::optional<fs::path> picture; // an image that comes with it
+    std::set<size_t> excludes;       // options that hold one of the same files: only one of them can be on
+    bool alone = false;              // DLL mods, not game files
+    bool loose = false;              // the package's own top: game files lying there without a folder
+};
+// Something in mods\ that is no mod of its own: DLL mods look for it there by its name (a settings file, a folder with their data).
+struct ModPart {
+    std::string name;
+    std::vector<std::string> owners; // the DLL mods it belongs to
+};
 struct InstallPlan {
     std::string error;    // non-empty: nothing will be installed, this is why
     ModKind kind = ModKind::Files;
@@ -127,7 +147,7 @@ struct InstallPlan {
     std::vector<std::pair<fs::path, fs::path>> copies; // source -> destination
     bool exists = false;  // a destination is already there: ask before overwriting
     fs::path temp;        // extracted .zip; run_install / discard_install delete it
-    fs::path source;      // folder searched for a preview image: the input folder or the extracted zip; empty for a .dll
+    fs::path source;      // folder searched for a preview image (the input folder or the extracted zip), or the image itself; empty for a .dll
     std::string files_name; // a package with a DLL and game files: the file mod its game files become
     bool game_folder = false; // copies go beside eldenring.exe (programs, launcher packs, proxy DLLs): "Harici Modlar"
     std::string savefile; // a me3 package's own save file ("ER0000.cnv"): written to [savefile] so the loader uses it
@@ -135,17 +155,42 @@ struct InstallPlan {
     std::vector<fs::path> programs;
     // What it shares with installed mods, shown before installing.
     bool own_regulation = false;         // brings its own regulation.bin
+    std::string made_for;                // the game version that one is for ("11001000") when the installed game is another
     std::vector<std::string> clash_mods; // file mods holding one of the same files
-    size_t clash_files = 0;
-    std::vector<std::string> skipped; // DLL packages: what lies beside the DLL and is not copied, for the user to know
+    size_t clash_files = 0, clash_joinable = 0; // joinable: of these, what "Combine mods" can put together
+    std::vector<InstallOption> options; // not empty: nothing is planned yet, choose_options must say which go in
+    int nexus_mod = 0;          // the package came from Nexus Mods (its file name says so): the mod's number there
+    std::string nexus_version;  // and the version of this file
+    std::vector<std::string> skipped; // what else is in the package and does not go in, for the user to know
+    std::vector<std::pair<fs::path, fs::path>> extras; // files a file mod gets besides its own: source -> path inside it (dll\X.dll)
+    std::vector<ModPart> parts; // those of copies that are no DLL and not named like one
+    bool randomizer = false;    // a program that makes the mod inside its own folder (randomizer.h)
+    std::string note;         // something to tell once it is installed
+    // With an error, a package that holds no mod files: what it does hold, and what it seems to be ("" when nobody knows).
+    // saves: its save files; then temp stays until discard_install, so that a character can be taken from one.
+    std::vector<fs::path> saves;
+    std::vector<fs::path> originals; // with an error too: the game's own data files, for the store of originals.h; temp stays as well
+    bool unknown = false;
+    std::vector<std::string> contents; // paths of its files, the top ones first; at most 200
+    size_t content_count = 0;          // all of them
+    std::string looks_like, notes; // notes: its readme, a path in the package
 };
 // The savefile of the first .me3 profile in root or root\me3 that names a valid one, "" if none.
 std::string me3_savefile(const fs::path& root);
 // Input: a .dll, .exe, archive (.zip/.7z/.rar) or a folder. See spec/SPEC-gui.md "Tek tıkla kurulum kuralları".
 InstallPlan plan_install(const fs::path& game_dir, const fs::path& input);
+// For a user who wants a character and no mod: only the save files of the unpacked package are left in the plan (saves, error).
+void keep_only_saves(InstallPlan& p); // package.cpp
+// The plan for the chosen options of a plan that has them. The unpacked package goes with it; on an error it is deleted.
+InstallPlan choose_options(const fs::path& game_dir, const InstallPlan& plan, const std::set<size_t>& chosen);
 // Replaces existing destinations, copies, deletes the temp folder and makes sure the mod is enabled.
 // With previews_dir: also saves the package's image as the mod's preview, unless it already has one.
 bool run_install(const fs::path& game_dir, const InstallPlan& plan, const fs::path& previews_dir = {});
+// Unpacked packages are in folders of this one, named after the process that made them.
+fs::path install_temp_root();
+fs::path new_install_temp();
+// Deletes what installs that never finished left there (a closed or crashed manager); a running manager's folders stay.
+void clean_install_temp();
 // An install cut off between its two renames leaves a mod only as "X.emm-old": it gets its name back.
 void restore_cut_installs(const fs::path& game_dir);
 
@@ -237,6 +282,10 @@ bool remove_config_section(const fs::path& game_dir, const std::string& section)
 bool set_coop_enabled(const fs::path& game_dir, const ModEntry& mod, bool enabled);
 // [savefile] mod_name = savefile: the loader opens that save instead of ER0000.sl2 while the mod is on.
 bool set_savefile(const fs::path& game_dir, const std::string& mod_name, const std::string& savefile);
+// [part_of] entry = A|B: the DLL mods a ModPart belongs to. It is listed, updated and deleted with them.
+std::vector<std::string> part_owners(const Ini& ini, const std::string& entry);
+bool set_part_owners(const fs::path& game_dir, const std::string& entry, const std::vector<std::string>& owners); // none: forgotten
+std::vector<fs::path> mod_parts(const fs::path& game_dir, const Ini& ini, const ModEntry& mod); // those of this mod that are there
 // delta -1 = up (earlier / higher priority), +1 = down. Moves within mods of the same kind.
 bool move_mod(const fs::path& game_dir, const ModEntry& mod, int delta);
 // Deletes the mod's files (a DLL's own folder too) and its config entries.

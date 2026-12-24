@@ -1,6 +1,6 @@
 // Manager update check: the newest release of the manager's own GitHub repository is compared with this build.
 // Only the release page is opened: replacing a running program by itself is not attempted.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "manager/core/updates.h"
 #include "rs_bridge.h"

@@ -153,7 +153,7 @@ void test_merge(const fs::path& dir)
     fs::remove(out);
     write_mod(a, { { 10, 1 } }, "11610000");
     r = merge_regulations(game, { { "Old", a } }, out);
-    CHECK(r.error.find("Old") != std::string::npos && r.error.find("11610000") != std::string::npos && !fs::exists(out));
+    CHECK(r.error.find("Old") != std::string::npos && r.error.find("1.16.1") != std::string::npos && !fs::exists(out));
     CHECK(!merge_regulations(game, { { "Gone", dir / L"none" } }, out).error.empty() && !fs::exists(out));
     CHECK(!merge_regulations(game, { { "B", b } }, b).error.empty() && rows_of(b).size() == 3);
 }

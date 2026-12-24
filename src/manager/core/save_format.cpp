@@ -1,5 +1,5 @@
 // Save layout checks and slot parsing (spec/SPEC-delta-v3.md "Save"). Layout verified on real saves, read only.
-#include "lang.h"
+#include "manager/lang.h"
 #include "manager/core/save_core.h"
 
 #include <cstring>

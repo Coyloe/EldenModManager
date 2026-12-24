@@ -1,5 +1,5 @@
 // The mod settings editor: a plain text box over the mod's own .ini / .toml, comments and all.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "theme.h"
 

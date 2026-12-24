@@ -281,25 +281,50 @@ constexpr size_t kMaxSize = 1u << 30; // no part or texture is near 1 GB; a bigg
 
 } // namespace
 
+static bool zlib_header(View in)
+{
+    return in.size() >= 2 && (in[0] & 0x0f) == 8 && ((in[0] << 8) | in[1]) % 31 == 0 && !(in[1] & 0x20);
+}
+
+static bool inflate_block(Inflater& s, bool& last)
+{
+    last = s.bits(1) != 0;
+    const int type = s.bits(2);
+    return (type == 0 ? stored(s) : type == 1 ? fixed(s) : type == 2 ? dynamic(s) : false) && !s.bad;
+}
+
 std::optional<Bytes> inflate_zlib(View in, size_t expected_size)
 {
-    if (in.size() < 2 || (in[0] & 0x0f) != 8 || ((in[0] << 8) | in[1]) % 31 != 0 || (in[1] & 0x20)) {
+    if (!zlib_header(in)) {
         return std::nullopt;
     }
     Bytes out;
     out.reserve(expected_size);
     Inflater s { in, 2, 0, 0, false, out, expected_size };
-    for (int last = 0; !last;) {
-        last = s.bits(1);
-        const int type = s.bits(2);
-        const bool ok = type == 0 ? stored(s) : type == 1 ? fixed(s) : type == 2 ? dynamic(s) : false;
-        if (!ok || s.bad) {
+    for (bool last = false; !last;) {
+        if (!inflate_block(s, last)) {
             return std::nullopt;
         }
     }
     if (out.size() != expected_size) {
         return std::nullopt;
     }
+    return out;
+}
+
+std::optional<Bytes> inflate_start(View in, size_t size)
+{
+    if (!zlib_header(in)) {
+        return std::nullopt;
+    }
+    Bytes out;
+    Inflater s { in, 2, 0, 0, false, out, size + 0xffff }; // room for the longest stored block
+    for (bool last = false; !last && out.size() < size && inflate_block(s, last);) {
+    }
+    if (out.size() < size) {
+        return std::nullopt;
+    }
+    out.resize(size);
     return out;
 }
 
@@ -338,6 +363,20 @@ std::optional<Bytes> dcx_decompress(View in, const fs::path& oodle_dll)
     return out;
 }
 
+uint8_t binder_format(View bnd)
+{
+    const uint8_t raw = bnd[0x31];
+    const bool bit_big_endian = bnd[0x0a] == 0;
+    if (bit_big_endian || ((raw & 1) && !(raw & 0x80))) {
+        return raw;
+    }
+    uint8_t fmt = 0;
+    for (int b = 0; b < 8; ++b) {
+        fmt |= ((raw >> b) & 1) << (7 - b);
+    }
+    return fmt;
+}
+
 std::vector<BinderFile> read_bnd4(View in)
 {
     std::vector<BinderFile> files;
@@ -348,15 +387,7 @@ std::vector<BinderFile> read_bnd4(View in)
         return files; // big-endian binders are console files
     }
     const bool unicode = in[0x30] != 0;
-    const uint8_t raw = in[0x31];
-    const bool bit_big_endian = in[0x0a] == 0;
-    uint8_t fmt = raw;
-    if (!(bit_big_endian || ((raw & 1) && !(raw & 0x80)))) {
-        fmt = 0;
-        for (int b = 0; b < 8; ++b) {
-            fmt |= ((raw >> b) & 1) << (7 - b);
-        }
-    }
+    const uint8_t fmt = binder_format(in);
     for (int32_t i = 0; i < count; ++i) {
         size_t p = 0x40 + (size_t)i * (size_t)header_size + 8;
         int64_t size = 0;

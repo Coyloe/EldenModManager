@@ -9,9 +9,10 @@ fn p(s: &CStr) -> *const c_char {
     s.as_ptr()
 }
 
-/// Turkish or English, whichever the program is showing. Both texts are written out in the source.
+/// The text in the language the program is showing. Turkish and English are written out in the source, Chinese is
+/// looked up by the English one (src/manager/core/lang_zh.inc).
 pub fn tx(tr: &'static CStr, en: &'static CStr) -> &'static CStr {
-    if unsafe { ffi::emm_english() } { en } else { tr }
+    unsafe { CStr::from_ptr(ffi::emm_tx(p(tr), p(en))) }
 }
 
 pub fn settings() -> Settings {

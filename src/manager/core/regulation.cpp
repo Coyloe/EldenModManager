@@ -1,6 +1,6 @@
 #include "manager/core/regulation.h"
 
-#include "lang.h"
+#include "manager/lang.h"
 
 #include <bcrypt.h>
 #include <zstd.h>
@@ -39,6 +39,11 @@ bool aes_cbc(bool encrypt, const uint8_t* iv, const uint8_t* in, size_t size, ui
         BCryptCloseAlgorithmProvider(alg, 0);
     }
     return ok;
+}
+
+bool is_version(const std::string& s)
+{
+    return s.size() == 8 && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
 
 void put_be32(mdl::Bytes& b, size_t off, uint32_t v)
@@ -109,6 +114,44 @@ std::optional<Regulation> read_regulation(const fs::path& file, std::string& err
     reg.version.assign(bnd->begin() + 0x18, bnd->begin() + 0x20);
     reg.bnd = std::move(*bnd);
     return reg;
+}
+
+std::string regulation_version(const fs::path& file)
+{
+    std::ifstream in(file, std::ios::binary);
+    mdl::Bytes raw(16 + k_header + (192u << 10)); // more than the largest first block of zstd (128 KiB)
+    in.read((char*)raw.data(), raw.size());
+    const size_t got = (size_t)in.gcount();
+    if (got < 16 + k_header + 16) {
+        return {};
+    }
+    mdl::Bytes plain((got - 16) / 16 * 16);
+    if (!aes_cbc(false, raw.data(), raw.data() + 16, plain.size(), plain.data()) || std::memcmp(plain.data(), "DCX\0", 4) != 0) {
+        return {};
+    }
+    const mdl::View packed = mdl::View(plain).subspan(k_header);
+    mdl::Bytes head(0x20);
+    if (std::memcmp(plain.data() + 0x28, "DFLT", 4) == 0) {
+        head = mdl::inflate_start(packed, head.size()).value_or(mdl::Bytes(head.size()));
+    } else if (std::memcmp(plain.data() + 0x28, "ZSTD", 4) == 0) {
+        ZSTD_DCtx* ctx = ZSTD_createDCtx();
+        ZSTD_inBuffer from { packed.data(), packed.size(), 0 };
+        ZSTD_outBuffer to { head.data(), head.size(), 0 };
+        while (ctx && to.pos < to.size && from.pos < from.size && !ZSTD_isError(ZSTD_decompressStream(ctx, &to, &from))) {
+        }
+        ZSTD_freeDCtx(ctx);
+    }
+    const std::string version(head.begin() + 0x18, head.begin() + 0x20);
+    return std::memcmp(head.data(), "BND4", 4) == 0 && is_version(version) ? version : std::string();
+}
+
+std::string data_version_name(const std::string& version)
+{
+    if (!is_version(version)) {
+        return "?";
+    }
+    const std::string name = version.substr(0, 1) + "." + version.substr(1, 2);
+    return version[3] == '0' ? name : name + "." + version[3];
 }
 
 std::string write_regulation(const fs::path& file, const Regulation& reg)

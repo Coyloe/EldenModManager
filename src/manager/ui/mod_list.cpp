@@ -1,6 +1,6 @@
 // "Modlarım", left side: search box, the list (favorites, folders, the rest) and its right-click menus.
 #define IMGUI_DEFINE_MATH_OPERATORS
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "mod_dialogs.h"
 #include "theme.h"
@@ -16,6 +16,33 @@ namespace {
 
 char g_query[128];
 bool g_coop = false; // drawing the co-op page: its own switches
+bool g_typing = false; // the search box has the keyboard
+std::vector<std::pair<std::string, mgr::ModKind>> g_order, g_order_next; // the rows as drawn, for the arrow keys; last frame's, this frame's
+bool g_show_picked = false; // the arrow keys chose a row: scroll it into view
+
+// Dragging a row: it goes to the gold line shown between two others of its kind.
+struct RowDrag {
+    std::string name;
+    mgr::ModKind kind;
+};
+RowDrag g_drag;
+constexpr char k_drag[] = "emm_mod_row";
+
+// Its place among the mods of its kind: priority of a file mod, load order of a DLL mod.
+int place_of(const std::string& name, mgr::ModKind kind)
+{
+    int at = 0;
+    for (const auto& o : g.mods) {
+        if (o.kind == kind) {
+            if (o.name == name) {
+                return at;
+            }
+            ++at;
+        }
+    }
+    return -1;
+}
+
 std::function<void()> g_after;  // a click in the list, applied after the table: it replaces what the rows still read
 
 void star(ImDrawList* dl, ImVec2 c, float r, bool on)
@@ -132,10 +159,11 @@ void draw_ghost(const Ghost& gh, float to_y, float age, float u, ImVec2 clip0, I
 std::string subtitle(const mgr::ModEntry& m)
 {
     const std::string up = (mod_has_update(m) ? tx("  ·  güncelleme var", "  ·  update available") : "") + std::string(mgr::mod_note(g.library, m).empty() ? "" : tx("  ·  not var", "  ·  has a note"));
+    const std::string version = mod_version(m).empty() ? "" : "  ·  " + mod_version(m);
     if (m.kind == mgr::ModKind::Dll) {
-        return kind_label(m) + up;
+        return kind_label(m) + up + version;
     }
-    return std::string(kind_label(m)) + "  ·  " + std::to_string(m.file_count) + tx_n((size_t)m.file_count, " dosya", " file", " files") + up;
+    return std::string(kind_label(m)) + "  ·  " + std::to_string(m.file_count) + tx_n((size_t)m.file_count, " dosya", " file", " files") + up + version;
 }
 
 void mod_menu(const mgr::ModEntry& m)
@@ -166,6 +194,9 @@ void mod_menu(const mgr::ModEntry& m)
         }
         ui::end_menu();
     }
+    if (mod_has_page(m) && ImGui::MenuItem(tx("Sayfasını aç", "Open its page"))) {
+        open_mod_page(m);
+    }
     if (ImGui::MenuItem(tx("Yeniden adlandır…", "Rename…"), nullptr, false, !g.running)) {
         ask(Ask::RenameMod, m);
     }
@@ -173,14 +204,7 @@ void mod_menu(const mgr::ModEntry& m)
         ask(Ask::DeleteMod, m);
     }
     if (m.kind == mgr::ModKind::Files && (g_coop ? g.coop_conflict_count : g.conflict_count).count(m.name)) {
-        // Its place among the file mods; 0 already wins every shared file.
-        int idx = 0;
-        for (const auto& o : g.mods) {
-            if (o.kind == m.kind && o.name == m.name) {
-                break;
-            }
-            idx += o.kind == m.kind;
-        }
+        const int idx = place_of(m.name, m.kind); // 0 already wins every shared file
         ImGui::Separator();
         if (ImGui::MenuItem(tx("Öne al", "Move up"), nullptr, false, !g.running && idx > 0)) {
             g_after = [m, idx] { after_change(mgr::move_mod(*g.game_dir, m, -idx), tx("Öne alma", "Move up")); };
@@ -188,6 +212,55 @@ void mod_menu(const mgr::ModEntry& m)
         ImGui::SetItemTooltip(tx("Çakışan dosyalarda bu modunki kullanılır", "This mod's files win when files conflict"));
     }
     ui::end_popup();
+}
+
+// After a row's Selectable: the row can be dragged, and another one dropped above or below it.
+void row_drag(const mgr::ModEntry& m, ImVec2 row_min, ImVec2 row_max)
+{
+    if (g_coop || g.running) { // the co-op list has no order of its own
+        return;
+    }
+    const float u = ImGui::GetFontSize() / 17.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * u, 8 * u));
+    if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoHoldToOpenOthers)) {
+        g_drag = { m.name, m.kind };
+        ImGui::SetDragDropPayload(k_drag, "", 1);
+        ImGui::TextUnformatted(shown_name(m).c_str());
+        ImGui::EndDragDropSource();
+    }
+    ImGui::PopStyleVar();
+    if (!ImGui::BeginDragDropTarget()) {
+        return;
+    }
+    const bool below = ImGui::GetIO().MousePos.y > (row_min.y + row_max.y) * 0.5f;
+    const int from = place_of(g_drag.name, g_drag.kind), over = place_of(m.name, m.kind);
+    const int to = from < 0 || over < 0 || g_drag.kind != m.kind ? from : over + (below ? 1 : 0) - (from < over + (below ? 1 : 0) ? 1 : 0);
+    if (to != from) {
+        if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(k_drag, ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect)) {
+            const float y = below ? row_max.y : row_min.y;
+            ImDrawList* dl = ImGui::GetForegroundDrawList(); // the next row would paint over it
+            dl->AddRectFilled(ImVec2(row_min.x, y - 1.5f * u), ImVec2(row_max.x, y + 1.5f * u), ui::col::accent_hot);
+            ui::diamond(dl, ImVec2(row_min.x, y), 5 * u, ui::col::accent_hot);
+            if (p->IsDelivery()) {
+                g_after = [name = g_drag.name, kind = g_drag.kind, delta = to - from] {
+                    for (const mgr::ModEntry& o : g.mods) {
+                        if (o.name == name && o.kind == kind) {
+                            const mgr::ModEntry moved = o; // the rescan replaces g.mods
+                            after_change(mgr::move_mod(*g.game_dir, moved, delta), tx("Sıra değiştirme", "Changing the order"));
+                            break;
+                        }
+                    }
+                };
+            }
+        }
+    }
+    ImGui::EndDragDropTarget();
+}
+
+void switch_mod(const mgr::ModEntry& m)
+{
+    const auto set = g_coop ? mgr::set_coop_enabled : mgr::set_enabled;
+    g_after = [m, set] { after_change(set(*g.game_dir, m, !m.enabled), tx("Açma/kapatma", "Switching on/off")); };
 }
 
 // section: keeps the IDs apart when a favorite is listed in its folder too.
@@ -222,6 +295,14 @@ void mod_row(const mgr::ModEntry& m, const char* section, float indent)
     const bool picked = ImGui::Selectable("##row", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0, row_h));
     ImGui::PopStyleVar();
     const ImVec2 row_min = ImGui::GetItemRectMin(), row_max = ImGui::GetItemRectMax();
+    if (std::find(g_order_next.begin(), g_order_next.end(), std::pair(m.name, m.kind)) == g_order_next.end()) { // a favorite can be in its folder too
+        g_order_next.push_back({ m.name, m.kind });
+        if (g_show_picked && is_selected(m)) {
+            g_show_picked = false;
+            ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
+        }
+    }
+    row_drag(m, row_min, row_max);
     ui::row_hover(is_selected(m));
     if (picked) {
         g.selected = m.name;
@@ -234,9 +315,12 @@ void mod_row(const mgr::ModEntry& m, const char* section, float indent)
 
     ImGui::SetCursorPosX(top.x);
     center(ImGui::GetFrameHeight() * 0.82f);
-    if (ui::toggle("on", m.enabled, !g.running)) {
-        const auto set = g_coop ? mgr::set_coop_enabled : mgr::set_enabled;
-        g_after = [m, set] { after_change(set(*g.game_dir, m, !m.enabled), tx("Açma/kapatma", "Switching on/off")); };
+    // Held back by EAC: dimmed but in its place, and it still works for the next session without EAC.
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (mods_held(g_coop) && !g.running ? 0.4f : 1.0f));
+    const bool flipped = ui::toggle("on", m.enabled, !g.running);
+    ImGui::PopStyleVar();
+    if (flipped) {
+        switch_mod(m);
     }
 
     ImGui::TableSetColumnIndex(1);
@@ -300,6 +384,8 @@ void mod_row(const mgr::ModEntry& m, const char* section, float indent)
     auto clash = counts.find(m.name);
     if (m.kind == mgr::ModKind::Files && clash != counts.end()) {
         ui::pill((std::to_string(clash->second) + tx_n((size_t)clash->second, " dosya", " file", " files")).c_str(), ui::Tone::Orange, true);
+    } else if (m.kind == mgr::ModKind::Files && (g_coop ? g.coop_combined : g.combined).count(m.name)) {
+        ui::pill(tx("Birleşik", "Combined"), ui::Tone::Green, true);
     } else {
         ImGui::AlignTextToFramePadding();
         ui::text2_centered("—");
@@ -403,8 +489,44 @@ void folder_section(const std::string& folder, const std::vector<const mgr::ModE
     }
 }
 
+// Arrow keys choose a row; Enter flips the chosen mod's switch.
+void handle_keys()
+{
+    const auto it = std::find_if(g_order.begin(), g_order.end(), [](const auto& r) { return r.first == g.selected && r.second == g.selected_kind; });
+    const int at = it == g_order.end() ? -1 : (int)(it - g_order.begin());
+    if (const int to = ui::list_key(at, (int)g_order.size(), g_typing); to >= 0) {
+        g.selected = g_order[to].first;
+        g.selected_kind = g_order[to].second;
+        g_show_picked = true;
+    } else if (at >= 0 && !g.running && ui::list_enter()) {
+        for (const auto& m : g_coop ? g.coop_mods : g.mods) {
+            if (is_selected(m)) {
+                switch_mod(m);
+            }
+        }
+    }
+}
+
+// A dragged row near the top or bottom edge scrolls the list.
+void scroll_while_dragging()
+{
+    const ImGuiPayload* p = ImGui::GetDragDropPayload();
+    if (!p || !p->IsDataType(k_drag)) {
+        return;
+    }
+    const float u = ImGui::GetFontSize() / 17.0f, y = ImGui::GetIO().MousePos.y, zone = 40 * u;
+    ImGuiTable* t = ImGui::GetCurrentTable();
+    const float over = y < t->BgClipRect.Min.y + zone ? y - t->BgClipRect.Min.y - zone : y > t->InnerClipRect.Max.y - zone ? y - t->InnerClipRect.Max.y + zone : 0.0f;
+    if (over != 0) {
+        ImGuiWindow* win = t->InnerWindow;
+        ImGui::SetScrollY(win, std::clamp(win->Scroll.y + std::clamp(over, -zone, zone) * 12 * ImGui::GetIO().DeltaTime, 0.0f, win->ScrollMax.y));
+    }
+}
+
 void draw_rows()
 {
+    handle_keys();
+    g_order_next.clear();
     const float u = ImGui::GetFontSize() / 17.0f;
     const std::wstring query = fold(g_query);
     const bool searching = !query.empty();
@@ -445,6 +567,8 @@ void draw_rows()
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 18 * u);
         ui::text2(tx("Eşleşen mod yok", "No matching mod"));
     }
+    g_order.swap(g_order_next);
+    scroll_while_dragging();
 }
 
 void draw_table()
@@ -459,7 +583,7 @@ void draw_table()
     note_scroll(storage, scroll_key);
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, toggle_w);
-    ImGui::TableSetupColumn("Mod", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tx("Mod"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tx("Son oturum", "Last session"), ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(tx("Son oturum   ", "Last session   ")).x * 1.2f);
     ImGui::TableSetupColumn(tx("Çakışma", "Conflict"), ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(tx("Çakışma   ", "Conflict   ")).x * 1.3f);
     ImGui::PushFont(ui::small_font());
@@ -540,7 +664,9 @@ void draw_mod_list(float width, float height, bool coop)
     const float u = ImGui::GetFontSize() / 17.0f;
     ImGui::BeginGroup();
     if (!g.mods.empty()) {
-        height -= draw_search_box(g_query, sizeof(g_query), width).height;
+        const SearchBox box = draw_search_box(g_query, sizeof(g_query), width);
+        height -= box.height;
+        g_typing = box.active;
     }
     ui::begin_card("list", ImVec2(width, height));
     if (g.mods.empty()) {

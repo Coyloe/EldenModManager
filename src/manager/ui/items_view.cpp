@@ -1,7 +1,7 @@
 // "Eşya ver": search the item list (assets/items.tsv, RCDATA 202) and send a give request to the running game. The
 // loader (src/item_give.cpp) picks up <game>\item_give\*.req once a character is loaded.
 #define IMGUI_DEFINE_MATH_OPERATORS
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "theme.h"
 
@@ -462,7 +462,7 @@ bool category_bar(float u)
     const ImGuiID id = ImGui::GetID("##cats");
     bool changed = false;
     float x = p0.x, ux = p0.x, uw = 0;
-    const float ty = std::floor(p0.y + (h - bar - ImGui::GetFontSize()) * 0.5f);
+    const float ty = std::floor(p0.y + (h - bar - ImGui::GetFontSize()) * 0.5f), small_y = ty + ui::small_drop();
     dl->AddLine(ImVec2(p0.x, p0.y + h - 0.5f), ImVec2(p0.x + avail, p0.y + h - 0.5f), ui::col::control); // the tab rail
     for (int c = 0; c < 6; ++c) {
         const float w = lw[c] + (counts ? cgap + cw[c] : 0);
@@ -479,7 +479,7 @@ bool category_bar(float u)
         const float lit = std::fmax(ui::ease(hid + 1, active ? 1.0f : 0.0f, 22.0f, false), ui::ease(hid + 2, hot ? 0.6f : 0.0f, 25.0f, false));
         dl->AddText(ImVec2(x, ty), ui::mix(ui::col::text2, ui::col::text, lit), tx(kKinds[c].tr, kKinds[c].en));
         if (counts) {
-            dl->AddText(sf, sf->FontSize, ImVec2(x + lw[c] + cgap, ty + (ImGui::GetFontSize() - sf->FontSize) * 0.5f),
+            dl->AddText(sf, sf->FontSize, ImVec2(x + lw[c] + cgap, small_y),
                 ui::col::text2, cnt[c]);
         }
         if (active) {
@@ -497,7 +497,7 @@ bool category_bar(float u)
     snprintf(found, sizeof(found), tx_n(g_found.size(), "%zu eşya", "%zu item", "%zu items"), g_found.size());
     const float fw = sf->CalcTextSizeA(sf->FontSize, FLT_MAX, 0, found).x;
     if (x + 12 * u < p0.x + avail - fw) {
-        dl->AddText(sf, sf->FontSize, ImVec2(p0.x + avail - fw, ty + (ImGui::GetFontSize() - sf->FontSize) * 0.5f), ui::col::text2, found);
+        dl->AddText(sf, sf->FontSize, ImVec2(p0.x + avail - fw, small_y), ui::col::text2, found);
     }
     ui::stretch_bar(id, ux, ux + uw, p0.y + h - bar * 0.5f);
     ImGui::SetCursorScreenPos(p0);
@@ -606,7 +606,8 @@ void items_list(float width, float height)
         search();
         pick_first();
     }
-    if (box.active) {
+    // The list has the arrow keys while searching, and when nothing else is being typed in or open.
+    if (box.active || (!ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))) {
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
             step_pick(1);
         } else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
@@ -705,7 +706,7 @@ void items_list(float width, float height)
             kind_icon(ldl, ImVec2(p0.x + 26 * u + dx, mid), 8.5f * u, it.kind, ui::with_alpha(ui::mix(ui::col::text2, ui::col::accent, gold), e * (0.75f + 0.25f * on)), std::fmax(1.2f, 1.3f * u));
             const char* kn = kind_name(it.kind);
             const float kw = sf->CalcTextSizeA(sf->FontSize, FLT_MAX, 0, kn).x;
-            ldl->AddText(sf, sf->FontSize, ImVec2(p1.x - 16 * u - kw + dx, mid - sf->FontSize * 0.5f), ui::with_alpha(ui::col::text2, e), kn);
+            ldl->AddText(sf, sf->FontSize, ImVec2(p1.x - 16 * u - kw + dx, std::floor(mid - ImGui::GetTextLineHeight() * 0.5f) + ui::small_drop()), ui::with_alpha(ui::col::text2, e), kn);
             const float nx = p0.x + 48 * u + dx;
             ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * e);
             ImGui::SetCursorScreenPos(ImVec2(nx, mid - ImGui::GetTextLineHeight() * 0.5f));

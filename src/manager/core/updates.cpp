@@ -1,5 +1,6 @@
-#include "lang.h"
+#include "manager/lang.h"
 #include "manager/core/updates.h"
+#include "manager/core/nexus.h"
 
 #include <algorithm>
 #include <cctype>
@@ -56,6 +57,23 @@ std::string parse_github_repo(const std::string& text)
     const auto ok = [](const std::string& x) { return !x.empty() && x.size() <= 100 && std::all_of(x.begin(), x.end(), name_char); };
     const bool owner_ok = !owner.empty() && owner.size() <= 39 && std::all_of(owner.begin(), owner.end(), [](char c) { return std::isalnum((unsigned char)c) || c == '-'; });
     return owner_ok && ok(repo) ? owner + "/" + repo : "";
+}
+
+std::string parse_mod_link(const std::string& text)
+{
+    const int mod = parse_nexus_page(text);
+    return mod ? "nexus:" + std::to_string(mod) : parse_github_repo(text);
+}
+
+int nexus_mod_of(const std::string& repo)
+{
+    return repo.rfind("nexus:", 0) == 0 ? atoi(repo.c_str() + 6) : 0;
+}
+
+std::wstring mod_link_page(const std::string& repo, bool download)
+{
+    const int mod = nexus_mod_of(repo);
+    return mod ? nexus_page(mod, download) : L"https://github.com/" + std::wstring(repo.begin(), repo.end()) + L"/releases/latest";
 }
 
 std::string parse_latest_tag(std::string_view json)
@@ -142,9 +160,31 @@ bool tag_is_newer(const std::string& tag, const std::string& current)
     return false;
 }
 
+std::string version_variant(const std::string& version)
+{
+    std::string v = normalized(version);
+    v.resize(std::min(v.find_first_of("0123456789"), v.size()));
+    while (!v.empty() && !std::isalpha((unsigned char)v.back())) {
+        v.pop_back();
+    }
+    for (const char* usual : { "v", "ver", "version", "r", "rev", "build", "alpha", "beta", "rc", "pre", "test", "release", "final", "update", "patch", "hotfix" }) {
+        if (v == usual) {
+            return "";
+        }
+    }
+    return v;
+}
+
 bool update_available(const ModSource& s)
 {
-    return !s.latest.empty() && !s.known.empty() && !same_version(s.latest, s.known);
+    if (s.latest.empty() || s.known.empty() || !nexus_mod_of(s.repo)) {
+        return !s.latest.empty() && !s.known.empty() && !same_version(s.latest, s.known);
+    }
+    // A Nexus page has one version for all its files, and a file may be ahead of it: only a higher number counts there.
+    // With variants it names them all, "Sandbox-3.10.2---Progression-3.7.2": then the user's one counts.
+    const std::string page = normalized(s.latest), variant = version_variant(s.known);
+    const size_t at = variant.empty() ? std::string::npos : page.find(variant);
+    return tag_is_newer(at == std::string::npos ? page : page.substr(at), s.known);
 }
 
 Sources load_sources(const fs::path& file)

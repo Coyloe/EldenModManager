@@ -48,10 +48,12 @@ void load_fonts(float scale); // body (default), title, value, small
 // Letters of names from outside (mods, characters) the fonts do not hold yet, Japanese for one: noted here, loaded by
 // the host before the next frame.
 void need_glyphs(const std::string& utf8);
-bool fonts_outdated();
+bool fonts_outdated(); // also after a change to or from Chinese
+bool has_chinese();    // is there a Chinese font on this PC?
 ImFont* title_font(); // Segoe UI Semibold 20px (mod names, card titles)
 ImFont* value_font(); // status pane values: Segoe UI Semibold 20px
 ImFont* small_font();
+float small_drop(); // how far below the top of a line in the current font small text starts, to stand on the same baseline
 ImFont* brand_font(); // sidebar brand: embedded Cinzel 24px
 ImFont* page_font();  // page titles: the display serif, large
 void set_next_button_width(float w); // the next button fills w instead of fitting its label
@@ -63,7 +65,7 @@ bool push_dialog_wrap();
 void tooltip(const char* text);      // wrapped tooltip
 void item_tooltip(const char* text); // the same, when the last item is hovered
 
-bool primary_button(const char* label, bool enabled = true);   // solid amber
+bool primary_button(const char* label, bool enabled = true);   // solid amber; in a dialog Enter presses it too
 bool button(const char* label, bool enabled = true);           // quiet surface with a hairline
 bool cancel_button(const char* label);                         // in a dialog: a quiet button that Escape presses too
 ImVec2 dialog_padding();                                       // the inner margin of every dialog, at the text size in use
@@ -86,11 +88,16 @@ float segmented_height();
 float beside_tabs_y();                                         // how much lower a button starts so its text is level with the tabs'
 void table_headers(unsigned centered = 0);                     // non-interactive header row; bit i set: column i centred
 void text2_centered(const char* text);                         // secondary text centred in the table column
+// The row the arrow keys, Page Up/Down, Home and End move to in a list of n rows; current -1: none yet. -1: no key for it.
+// typing: the list's own search box has the keyboard, where Home and End belong to the text.
+int list_key(int current, int n, bool typing = false);
+bool list_enter();                                             // Enter for the chosen row
 void row_hover(bool selected = false);                         // after a row's Selectable: faint tint while hovered; selected: gold edge
 void field(const char* label, const std::string& value);     // small grey label over wrapped value (detail panels)
 void text2(const char* text);                                  // secondary (grey) text
 void text2_clipped(const std::string& text, float width);     // secondary text cut with an ellipsis; full text on hover
 void text_clipped(const std::string& text, float width);      // the same in the primary colour (list row names)
+std::string cut(const std::string& text, float width);        // text, or as much of it as fits with an ellipsis
 void title(const std::string& text, float wrap_x = 0);        // display serif heading, wrapped (0: at the panel edge)
 // Label over a path or value: clicking the value returns true (the caller opens it), "Kopyala" copies it.
 bool link_field(const char* label, const std::string& value);

@@ -3927,6 +3927,28 @@ static inline const char* CalcWordWrapNextLineStartA(const char* text, const cha
 
 #define ImFontGetCharAdvanceX(_FONT, _CH)  ((int)(_CH) < (_FONT)->IndexAdvanceX.Size ? (_FONT)->IndexAdvanceX.Data[_CH] : (_FONT)->FallbackAdvanceX)
 
+// [Elden Mod Manager] May a line end between these two? Only next to a Chinese or Japanese character, never before
+// closing punctuation or after an opening one.
+static bool CanBreakBetween(unsigned int a, unsigned int b)
+{
+    if (a < 0x80 && b < 0x80)
+        return false;
+    const auto wide = [](unsigned int c) { return c >= 0x2E80 && c < 0xAC00; };
+    const auto wide_mark = [](unsigned int c) { return c >= 0xFF00 && c <= 0xFFEF; };
+    if (!wide(a) && !wide(b) && !wide_mark(a) && !wide_mark(b))
+        return false;
+    static const unsigned int closing[] = { 0x3001, 0x3002, 0xFF0C, 0xFF1A, 0xFF1B, 0xFF01, 0xFF1F, 0xFF09, 0x300B, 0x300D, 0x300F, 0x3011,
+        0x201D, 0x2019, 0x2026, 0x2014, ',', '.', ';', ':', '!', '?', ')', ']', '}', '%', '"', '\'' };
+    static const unsigned int opening[] = { 0xFF08, 0x300A, 0x300C, 0x300E, 0x3010, 0x201C, 0x2018, '(', '[', '{', '"', '\'' };
+    for (unsigned int c : closing)
+        if (b == c)
+            return false;
+    for (unsigned int c : opening)
+        if (a == c)
+            return false;
+    return true;
+}
+
 // Simple word-wrapping for English, not full-featured. Please submit failing cases!
 // This will return the next location to wrap from. If no wrapping if necessary, this will fast-forward to e.g. text_end.
 // FIXME: Much possible improvements (don't cut things like "word !", "word!!!" but cut within "word,,,,", more sensible support for punctuations, support for Unicode punctuations, etc.)
@@ -3951,6 +3973,7 @@ const char* ImFont::CalcWordWrapPositionA(float scale, const char* text, const c
     const char* word_end = text;
     const char* prev_word_end = NULL;
     bool inside_word = true;
+    unsigned int prev_c = 0;
 
     const char* s = text;
     IM_ASSERT(text_end != NULL);
@@ -3980,6 +4003,14 @@ const char* ImFont::CalcWordWrapPositionA(float scale, const char* text, const c
         }
 
         const float char_width = ImFontGetCharAdvanceX(this, c);
+        // [Elden Mod Manager] Chinese has no spaces: a line may end before or after any of its characters.
+        if (inside_word && s > text && line_width + word_width > 0.0f && CanBreakBetween(prev_c, c))
+        {
+            line_width += word_width + blank_width;
+            word_width = blank_width = 0.0f;
+            prev_word_end = word_end = s;
+        }
+        prev_c = c;
         if (ImCharIsBlankW(c))
         {
             if (inside_word)
@@ -4006,7 +4037,9 @@ const char* ImFont::CalcWordWrapPositionA(float scale, const char* text, const c
             }
 
             // Allow wrapping after punctuation.
-            inside_word = (c != '.' && c != ',' && c != ';' && c != '!' && c != '?' && c != '\"');
+            // [Elden Mod Manager] But never inside a number: "1.17.3" stays on one line.
+            const bool in_number = (c == '.' || c == ',') && next_s < text_end && *next_s >= '0' && *next_s <= '9';
+            inside_word = in_number || (c != '.' && c != ',' && c != ';' && c != '!' && c != '?' && c != '\"');
         }
 
         // We ignore blank width at the end of the line (they can be skipped)

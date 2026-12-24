@@ -1,6 +1,6 @@
 // The Nexus edition (EMM_OFFLINE): the program never goes online. Built instead of coop_update_view.cpp,
-// self_update_view.cpp and updates_view.cpp; download pages open in the user's browser.
-#include "lang.h"
+// self_update_view.cpp, nexus_view.cpp and page_view.cpp; download pages open in the user's browser.
+#include "manager/lang.h"
 #include "app_state.h"
 #include "manager/core/coop_update.h"
 #include "manager/core/updates.h"
@@ -12,21 +12,6 @@
 #include <shellapi.h>
 
 namespace {
-
-mgr::Sources g_src;
-bool g_loaded = false;
-
-fs::path sources_file()
-{
-    return g.library_file.empty() ? fs::path() : g.library_file.parent_path() / L"sources.txt";
-}
-
-void save_links()
-{
-    if (const fs::path f = sources_file(); !f.empty()) {
-        mgr::save_sources(f, g_src);
-    }
-}
 
 void open_page(const std::wstring& url)
 {
@@ -71,76 +56,15 @@ void emm_self_update_check(void) { }
 void emm_self_update_open_page(void) { }
 }
 
-// Mod links: kept and opened, never checked.
-void updates_poll()
-{
-    if (!g_loaded) {
-        g_loaded = true;
-        if (const fs::path f = sources_file(); !f.empty()) {
-            g_src = mgr::load_sources(f);
-        }
-    }
-}
+// A mod's picture and description come from its page.
+void draw_page_card(const mgr::ModEntry&) { }
+void release_page_picture() { }
+void page_shutdown() { }
 
-bool mod_has_update(const mgr::ModEntry&) { return false; }
-
-void updates_rename_mod(const mgr::ModEntry& m, const std::string& new_name)
-{
-    mgr::rename_source(g_src, m.kind, m.name, new_name);
-    save_links();
-}
-
-void updates_remove_mod(const mgr::ModEntry& m)
-{
-    g_src.erase(mgr::source_key(m.kind, m.name));
-    save_links();
-}
-
-void updates_forget_status() { }
-
-void draw_update_section(const mgr::ModEntry& m)
-{
-    const std::string key = mgr::source_key(m.kind, m.name);
-    const float u = ImGui::GetFontSize() / 17.0f;
-    ImGui::PushID("updates");
-    ImGui::PushFont(ui::small_font());
-    ui::text2(tx("Güncelleme", "Updates"));
-    ImGui::PopFont();
-    const auto it = g_src.find(key);
-    if (it == g_src.end()) {
-        static std::string link_key;
-        static char link[200] = "";
-        if (link_key != key) { // another mod: its own empty box
-            link_key = key;
-            link[0] = 0;
-        }
-        ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##link", tx("GitHub bağlantısı (github.com/kullanıcı/mod)", "GitHub link (github.com/user/mod)"), link, sizeof(link));
-        const std::string repo = mgr::parse_github_repo(link);
-        ImGui::AlignTextToFramePadding(); // the warning beside the button sits on its centre line
-        if (ui::button(tx("Bağla", "Link"), !repo.empty())) {
-            g_src[key].repo = repo;
-            save_links();
-            link[0] = 0;
-        }
-        if (link[0] && repo.empty()) {
-            ImGui::SameLine();
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(ui::col::orange));
-            ImGui::TextUnformatted(tx("GitHub bağlantısı gibi görünmüyor", "This does not look like a GitHub link"));
-            ImGui::PopStyleColor();
-        }
-    } else {
-        const std::string repo = it->second.repo;
-        ImGui::TextUnformatted(repo.c_str());
-        if (ui::button(tx("Sayfayı aç", "Open page"))) {
-            open_page(L"https://github.com/" + std::wstring(repo.begin(), repo.end()) + L"/releases/latest");
-        }
-        ImGui::SameLine();
-        if (ui::button(tx("Bağlantıyı kaldır", "Remove link"))) {
-            g_src.erase(key);
-            save_links();
-        }
-    }
-    ImGui::Dummy(ImVec2(0, 2 * u));
-    ImGui::PopID();
-}
+// "Mod Manager Download" links need the Nexus API.
+bool nexus_link(const std::wstring&) { return true; }
+void nexus_poll() { }
+void draw_nexus_dialog() { }
+bool draw_unfinished_downloads(float) { return false; }
+void draw_settings_nexus() { }
+void nexus_shutdown() { }

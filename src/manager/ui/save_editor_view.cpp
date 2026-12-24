@@ -1,6 +1,6 @@
 // "Kayıtlar → Karakterler": the 10 slots of the selected save, runes / stats editing and slot copy / move
 // (core: save_editor.cpp, spec/SPEC-delta-v3.md §3). Every action is confirmed, backs the file up and writes at once.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "theme.h"
 #include "unroll.h"
@@ -181,7 +181,7 @@ void draw_editor(const save::Slot& s)
     ImGui::BeginDisabled(!s.intact || g.running);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, ImGui::GetFontSize() * 0.35f));
     const char* const runes = tx("Rün", "Runes");
-    const float column = ui::label_column({ runes, k_stat_names[0], k_stat_names[1], k_stat_names[2], k_stat_names[3], k_stat_names[4], k_stat_names[5], k_stat_names[6], k_stat_names[7] });
+    const float column = ui::label_column({ runes, tx(k_stat_names[0]), tx(k_stat_names[1]), tx(k_stat_names[2]), tx(k_stat_names[3]), tx(k_stat_names[4]), tx(k_stat_names[5]), tx(k_stat_names[6]), tx(k_stat_names[7]) });
     ui::row_label(runes, column);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
     ImGui::InputInt("##runes", &g_runes, 0);
@@ -190,7 +190,7 @@ void draw_editor(const save::Slot& s)
         for (int k = 0; k < 8; ++k) {
             ImGui::TableNextColumn();
             ImGui::PushID(k);
-            ui::row_label(k_stat_names[k], column);
+            ui::row_label(tx(k_stat_names[k]), column);
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4);
             ImGui::InputInt("##stat", &g_stats[k], 0);
             ImGui::PopID();
@@ -225,7 +225,7 @@ void draw_actions(const save::Slot& s)
     ImGui::AlignTextToFramePadding();
     // Stats can each be fine and still add up to less than level 1.
     const bool too_low = !valid && level_of_fields() < 1;
-    ImGui::TextUnformatted(too_low ? tx("Level 1'in altında", "Below level 1") : valid ? ("Level " + std::to_string(level_of_fields())).c_str() : "Level ?");
+    ImGui::TextUnformatted(too_low ? tx("Level 1'in altında", "Below level 1") : valid ? (tx("Level ") + std::to_string(level_of_fields())).c_str() : tx("Level ?"));
     const float del_w = ImGui::CalcTextSize(tx("Karakteri sil", "Delete character")).x + ImGui::GetStyle().FramePadding.x * 2;
     ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - del_w));
     if (ui::danger_button(tx("Karakteri sil", "Delete character"), s.active && !g.running)) {
@@ -305,7 +305,8 @@ void draw_list(float width, float height)
     const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_PadOuterX;
     ImGuiStorage* const storage = ImGui::GetStateStorage();
     const ImGuiID scroll_key = ImGui::GetID("chars");
-    if (!ImGui::BeginTable("chars", 3, flags, ImVec2(list_width("chars"), 0))) {
+    const float below = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y * 2; // the button under the list
+    if (!ImGui::BeginTable("chars", 3, flags, ImVec2(list_width("chars"), -below))) {
         ui::end_card();
         return;
     }
@@ -344,7 +345,7 @@ void draw_list(float width, float height)
         ImGui::TextUnformatted(s.active ? u8(s.name).c_str() : "—");
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y * 0.7f);
         ImGui::PushFont(ui::small_font());
-        ui::text2((tx("Slot ", "Slot ") + std::to_string(i + 1) + (s.active ? "  ·  Level " + std::to_string(s.level) : "")).c_str());
+        ui::text2((tx("Slot ", "Slot ") + std::to_string(i + 1) + (s.active ? tx("  ·  Level ") + std::to_string(s.level) : "")).c_str());
         ImGui::PopFont();
 
         ImGui::TableSetColumnIndex(1);
@@ -362,10 +363,21 @@ void draw_list(float width, float height)
     }
     ImGui::PopStyleVar();
     ImGui::EndTable();
+    ImGui::Dummy(ImVec2(0, 0));
+    if (ui::button(tx("Başka kayıttan karakter ekle…", "Bring in a character…"), !g.running)) {
+        import_paths(pick_paths(false, tx(L"Karakterin olduğu kayıt dosyasını seç", L"Choose the save file with the character"), true));
+    }
+    ui::item_tooltip(tx("Başka bir kayıt dosyasındaki karakteri kendi kaydına ekler. Dosya .sl2, .co2 ya da indirdiğin arşiv olabilir.",
+        "Adds a character from another save file to one of your saves. The file can be .sl2, .co2 or the archive you downloaded."));
     ui::end_card();
 }
 
 } // namespace
+
+void select_character(int slot)
+{
+    g_selected = slot;
+}
 
 void draw_characters(float height, const save::SaveFile& file)
 {

@@ -54,7 +54,7 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
-    pub fn emm_english() -> bool;
+    pub fn emm_tx(tr: *const c_char, en: *const c_char) -> *const c_char;
     pub fn emm_settings_get(out: *mut Settings);
     pub fn emm_settings_set(value: *const Settings);
     pub fn emm_guide_show();

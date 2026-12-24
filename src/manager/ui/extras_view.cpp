@@ -1,5 +1,5 @@
 // Restore points and the loader's own options (both on "Ayarlar"), and the play history ("Log").
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "manager/core/restore_point.h"
 #include "settings.h"
@@ -110,7 +110,9 @@ void draw_dll_rules(const std::vector<std::string>& dlls, const std::string& mod
     ImGui::PushID(mod.c_str());
     ImGui::Spacing();
     const bool required = mod_line("required", mod) != nullptr;
-    if (switch_line("required", mod + tx(": zorunlu", ": required"), required)) {
+    std::string ask = tx("%s olmadan oyunu açma", "Do not start the game without %s");
+    ask.replace(ask.find("%s"), 2, mod);
+    if (switch_line("required", ask, required)) {
         write_config("required", mod, required ? std::nullopt : std::optional<std::string>(""));
     }
     if (dlls.size() > 1) {
@@ -124,7 +126,7 @@ void draw_dll_rules(const std::vector<std::string>& dlls, const std::string& mod
         ui::row_label(label, ui::label_column({ label }));
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
         ImGui::BeginDisabled(g.running);
-        if (ui::begin_combo("##after", shown.empty() ? "—" : shown.c_str())) {
+        if (ui::begin_combo("##after", shown.empty() ? tx("Sıra fark etmez", "Any order") : shown.c_str())) {
             for (const auto& other : dlls) {
                 if (other == mod) {
                     continue;
@@ -205,8 +207,8 @@ void draw_settings_loader()
         }
     }
     begin_setting("set_dll_rules", tx("DLL mod kuralları", "DLL mod rules"),
-        tx("Zorunlu: mod yüklenemezse oyun yarım modlu açılmaz. Sonra yüklensin: seçilen modlardan sonra yüklenir.",
-            "Required: if the mod fails to load, the game does not start half-modded. Load after: it loads after the mods you pick."));
+        tx("Çoğu mod için gerekmez. Anahtar açıkken mod yüklenemezse oyun onsuz devam etmez, bir mesaj gösterip kapanır. Sonra yüklensin: yalnız modun sayfası başka bir moddan sonra yüklenmesini istiyorsa seç.",
+            "Most mods need nothing here. With the switch on, the game shows a message and closes if the mod cannot load, instead of going on without it. Load after: only for a mod whose page says it must load after another one."));
     if (dlls.empty()) {
         ui::text2(tx("Kurulu DLL mod yok.", "No DLL mods are installed."));
     }
@@ -231,7 +233,7 @@ void draw_history(float height)
     for (size_t i = 0; i < sessions.size(); ++i) {
         const mgr::SessionLog& s = sessions[i].log;
         ImGui::PushID((int)i);
-        const size_t loaded = s.loaded.size() + s.files.size();
+        const auto loaded = mgr::loaded_mods(s, g.ini);
         ImGui::AlignTextToFramePadding(); // the date sits on the pills' centre line
         ImGui::TextUnformatted(s.started.c_str());
         ImGui::SameLine();
@@ -244,14 +246,11 @@ void draw_history(float height)
         }
         if (sessions[i].coop) {
             ImGui::SameLine();
-            ui::pill("Co-op", ui::Tone::Info);
+            ui::pill(tx("Co-op"), ui::Tone::Info);
         }
-        std::string line = std::to_string(loaded) + tx_n(loaded, " mod yüklendi", " mod loaded", " mods loaded");
+        std::string line = std::to_string(loaded.size()) + tx_n(loaded.size(), " mod yüklendi", " mod loaded", " mods loaded");
         std::string names;
-        for (const auto& [name, _] : s.loaded) {
-            names += (names.empty() ? "" : ", ") + name;
-        }
-        for (const auto& [name, _] : s.files) {
+        for (const auto& name : loaded) {
             names += (names.empty() ? "" : ", ") + name;
         }
         if (!names.empty()) {

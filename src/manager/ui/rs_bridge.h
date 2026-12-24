@@ -26,7 +26,7 @@ typedef struct EmmSettings {
     float detail_width;
 } EmmSettings;
 
-bool emm_english(void);
+const char* emm_tx(const char* tr, const char* en); // the one for the language on screen; lives as long as the program
 void emm_settings_get(EmmSettings* out);
 void emm_settings_set(const EmmSettings* value);
 void emm_guide_show(void);

@@ -63,7 +63,7 @@ std::string file_print(const fs::path& file)
 bool personal(const fs::path& file)
 {
     const std::string e = lower(u8(file.extension().native()));
-    return e == ".ini" || e == ".toml" || e == ".log" || e == ".bak" || e == ".disabled" || e == ".txt";
+    return e == ".ini" || e == ".toml" || e == ".me3" || e == ".log" || e == ".bak" || e == ".disabled" || e == ".txt";
 }
 
 std::string mod_print(const ModEntry& mod)

@@ -1,6 +1,6 @@
 // Anti-cheat card switch and the "turn EAC on" confirmation (spec/SPEC-delta-v3.md §1).
 // Turning EAC on first disables active DLL mods (V2 .disabled path); if anything fails, those mods are turned back on.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "theme.h"
 #include "integrity.h" // build-time fingerprints of dinput8.dll and eac_off_stub.exe
@@ -58,13 +58,34 @@ void after_eac(const std::string& err, const char* done)
     g_quiet_until = GetTickCount64() + 1000; // wall clock, taken after the (possibly slow) file work
 }
 
-void restore_mods(const std::vector<std::string>& names)
+// The names it could not switch back on: the file is in use, or another file took its place. One removed since is not told.
+std::vector<std::string> restore_mods(const std::vector<std::string>& names)
 {
+    std::vector<std::string> stuck;
     for (const auto& m : mgr::scan_external(*g.game_dir)) {
-        if (!m.enabled && std::find(names.begin(), names.end(), m.name) != names.end()) {
-            mgr::set_external_enabled(*g.game_dir, m, true);
+        if (!m.enabled && std::find(names.begin(), names.end(), m.name) != names.end() && !mgr::set_external_enabled(*g.game_dir, m, true)) {
+            stuck.push_back(m.name);
         }
     }
+    return stuck;
+}
+
+// What turning EAC on switched off comes back; what could not is kept for the next time and named.
+void bring_back_mods()
+{
+    if (g.eac_off_mods.empty()) {
+        return;
+    }
+    const auto stuck = restore_mods(g.eac_off_mods);
+    std::string names;
+    for (const auto& n : stuck) {
+        names += (names.empty() ? "" : ", ") + n;
+    }
+    g.message += stuck.empty() ? tx(" EAC açılırken kapatılan DLL modları geri açıldı.", " The DLL mods turned off with it are back on.")
+                               : tx(" Geri açılamayan DLL modları: ", " DLL mods that could not be turned back on: ") + names + ".";
+    g.eac_off_mods = stuck;
+    save_settings();
+    rescan_external();
 }
 
 void turn_on()
@@ -83,6 +104,13 @@ void turn_on()
     }
     if (!err.empty()) {
         restore_mods(done);
+    } else if (!done.empty()) {
+        for (const auto& name : done) {
+            if (std::find(g.eac_off_mods.begin(), g.eac_off_mods.end(), name) == g.eac_off_mods.end()) {
+                g.eac_off_mods.push_back(name);
+            }
+        }
+        save_settings();
     }
     after_eac(err, tx("EAC açıldı: çevrimiçi oynanabilir. Loader ve DLL modları kapalı.", "EAC turned on: you can play online. The loader and DLL mods are off."));
 }
@@ -100,8 +128,11 @@ void draw_eac_toggle()
             g.message = bad; // start_protected_game.exe is left as it is
             return;
         }
-        after_eac(mgr::set_eac(*g.game_dir, false, stub()),
-            tx("EAC kapatıldı: Steam'in Oyna düğmesi de artık EAC'siz açar. Çevrimiçi oynanmaz.", "EAC turned off: Steam's Play button now also starts without EAC. You cannot play online."));
+        const std::string err = mgr::set_eac(*g.game_dir, false, stub());
+        after_eac(err, tx("EAC kapatıldı: Steam'in Oyna düğmesi de artık EAC'siz açar. Çevrimiçi oynanmaz.", "EAC turned off: Steam's Play button now also starts without EAC. You cannot play online."));
+        if (err.empty()) {
+            bring_back_mods();
+        }
     } else {
         g_mods_to_disable = active_dll_mods();
         g_ask_on = true;
@@ -123,7 +154,7 @@ void draw_eac_modal()
         ui::text2(tx("Çevrimiçi oynanabilir. Elden Mod Loader kapatılır, modlar yüklenmez.", "You can play online. Elden Mod Loader is turned off and mods do not load."));
         if (!g_mods_to_disable.empty()) {
             ImGui::Dummy(ImVec2(0, 2));
-            ui::text2(tx("Bu DLL modları da kapatılacak (.disabled), EAC'yi kapattıktan sonra elle geri açman gerekir:", "These DLL mods will also be turned off (.disabled); turn them back on by hand after turning EAC off:"));
+            ui::text2(tx("Bu DLL modları da kapatılacak; EAC'yi kapattığında kendiliğinden geri açılırlar:", "These DLL mods will also be turned off; they come back on when you turn EAC off:"));
             for (const auto& m : g_mods_to_disable) {
                 ui::bullet_text(m.name.c_str());
             }

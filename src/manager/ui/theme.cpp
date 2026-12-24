@@ -24,7 +24,8 @@ static std::vector<const ImGuiWindow*> g_framed; // popups that drew their own f
 static void window_frame(ImGuiWindow* w)
 {
     ImDrawList* dl = w->DrawList;
-    const ImVec2 p1(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
+    // Whole pixels: the size often has a fraction, and the clip would cut the right and bottom lines off with it.
+    const ImVec2 p1(std::round(w->Pos.x + w->Size.x), std::round(w->Pos.y + w->Size.y));
     dl->PushTextureID(ImGui::GetIO().Fonts->TexID);
     dl->PushClipRect(w->Pos, p1, false);
     frame_box(dl, w->Pos, p1, 1.0f, 0.55f, false);
@@ -269,9 +270,55 @@ static bool flat_button(const char* label, bool enabled, bool primary, ImU32 tex
     return clicked && enabled;
 }
 
+static bool enter_pressed()
+{
+    return ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+}
+
 bool primary_button(const char* label, bool enabled)
 {
-    return flat_button(label, enabled, true, col::text);
+    const bool clicked = flat_button(label, enabled, true, col::text);
+    // Only in the dialog on top, and not with the key press that opened it.
+    const ImGuiWindow* dialog = ImGui::GetCurrentWindow()->RootWindow;
+    const bool on_top = (dialog->Flags & ImGuiWindowFlags_Modal) && !GImGui->OpenPopupStack.empty() && GImGui->OpenPopupStack.back().Window == dialog
+        && !dialog->Appearing;
+    return clicked || (enabled && on_top && enter_pressed() && !ImGui::GetIO().WantTextInput);
+}
+
+static bool list_has_keys(bool typing)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    return (typing || !io.WantTextInput) && !io.KeyCtrl && !io.KeyAlt && !ImGui::IsAnyMouseDown()
+        && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+}
+
+int list_key(int current, int n, bool typing)
+{
+    if (n <= 0 || !list_has_keys(typing)) {
+        return -1;
+    }
+    int to = -1;
+    if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
+        to = current + 1;
+    } else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
+        to = current < 0 ? n - 1 : current - 1;
+    } else if (ImGui::IsKeyPressed(ImGuiKey_PageDown)) {
+        to = current + 8;
+    } else if (ImGui::IsKeyPressed(ImGuiKey_PageUp)) {
+        to = current - 8;
+    } else if (!typing && ImGui::IsKeyPressed(ImGuiKey_Home)) {
+        to = 0;
+    } else if (!typing && ImGui::IsKeyPressed(ImGuiKey_End)) {
+        to = n - 1;
+    } else {
+        return -1;
+    }
+    return std::clamp(to, 0, n - 1);
+}
+
+bool list_enter()
+{
+    return list_has_keys(false) && enter_pressed();
 }
 
 bool button(const char* label, bool enabled)

@@ -1,5 +1,5 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
-#include "lang.h"
+#include "manager/lang.h"
 #include "shell.h"
 
 #include "app_state.h"
@@ -93,7 +93,7 @@ float draw_header()
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     }
 
-    const char* names[] = { tx("Modlarım", "My Mods"), tx("Harici Modlar", "External Mods"), tx("Kayıtlar", "Saves"), tx("Eşya Ver", "Give Items"), "Co-op", tx("Günlük", "Log"), tx("Ayarlar", "Settings") };
+    const char* names[] = { tx("Modlarım", "My Mods"), tx("Harici Modlar", "External Mods"), tx("Kayıtlar", "Saves"), tx("Eşya Ver", "Give Items"), tx("Co-op"), tx("Günlük", "Log"), tx("Ayarlar", "Settings") };
     ImFont* tf = ui::value_font();
     const float ts = tf->FontSize, sp = 1.6f * u, gap = 34 * u;
     std::string up[7];

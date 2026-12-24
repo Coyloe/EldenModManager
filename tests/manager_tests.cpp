@@ -24,7 +24,20 @@ void run_update_tests();            // update_tests.cpp
 void run_mod_backup_tests();        // mod_backup_tests.cpp
 void run_coop_tests();              // coop_tests.cpp
 void run_profile_tests();           // profile_tests.cpp
-void run_regulation_tests();      // regulation_tests.cpp
+void run_regulation_tests();
+void run_originals_tests();         // originals_tests.cpp
+void run_text_merge_tests();
+void run_pack_merge_tests();        // pack_merge_tests.cpp
+void run_option_tests();
+void run_package_tests();           // package_tests.cpp
+void run_randomizer_tests();        // randomizer_tests.cpp
+void run_previous_tests();          // previous_tests.cpp
+void run_nexus_tests();             // nexus_tests.cpp
+void run_help_tests();              // help_tests.cpp
+void run_facts_tests();             // facts_tests.cpp
+void run_lang_tests();              // lang_tests.cpp
+void dump_texts(const fs::path& game, const fs::path& out);
+void dump_text_changes(const fs::path& game, const fs::path& file);      // regulation_tests.cpp
 void dump_regulation(const char* in, const char* out);
 void dump_merge(int count, char** files);
 void run_extras_tests();            // extras_tests.cpp
@@ -447,7 +460,7 @@ static void test_install_game_files_in_option_subfolders_are_merged()
     fs::path twin = game.parent_path() / L"dl\\Twin";
     touch(twin / L"Red\\parts\\bd_f_0000.partsbnd.dcx");
     touch(twin / L"Blue\\parts\\bd_f_0000.partsbnd.dcx");
-    CHECK(!plan_install(game, twin).error.empty());
+    CHECK(plan_install(game, twin).options.size() == 2 && !run_install(game, plan_install(game, twin))); // asked, never guessed
 }
 
 static void test_install_refuses_unknown_package()
@@ -517,6 +530,14 @@ int main(int argc, char** argv)
         dump_regulation(argv[2], argv[3]);
         return 0;
     }
+    if (argc == 4 && std::string_view(argv[1]) == "texts") {
+        dump_texts(argv[2], argv[3]);
+        return 0;
+    }
+    if (argc == 4 && std::string_view(argv[1]) == "textdiff") {
+        dump_text_changes(argv[2], argv[3]);
+        return 0;
+    }
     if (argc >= 4 && std::string_view(argv[1]) == "merge") { // game file, output, then mod files, winner first
         dump_merge(argc - 2, argv + 2);
         return 0;
@@ -551,6 +572,17 @@ int main(int argc, char** argv)
     run_profile_tests();
     run_extras_tests();
     run_regulation_tests();
+    run_originals_tests();
+    run_text_merge_tests();
+    run_pack_merge_tests();
+    run_option_tests();
+    run_package_tests();
+    run_randomizer_tests();
+    run_previous_tests();
+    run_nexus_tests();
+    run_help_tests();
+    run_facts_tests();
+    run_lang_tests();
     test_steam_ready_needs_a_live_steam_and_a_user();
     test_install_single_dll();
     test_install_wrapped_dll_with_its_folder();

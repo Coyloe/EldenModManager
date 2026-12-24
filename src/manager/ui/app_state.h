@@ -2,6 +2,7 @@
 // UI state shared by app.cpp (frame, header, status cards), mod_view.cpp (my mods: detail), mod_list.cpp (my mods: list),
 // actions.cpp (install, loader, launch, log, overlay, modals) and external_view.cpp (other mods).
 #include "app.h"
+#include "manager/core/load_help.h"
 #include "manager/core/manager_core.h"
 #include "manager/core/merged_mod.h"
 #include "manager/core/save_core.h"
@@ -16,6 +17,25 @@ struct LogLine {
     std::string raw;
     uint32_t color = 0; // ImU32 of the tag
     int repeat = 1;     // identical lines in a row are shown once with a count
+};
+
+// A package whose user has to choose between its options before it installs (option_view.cpp).
+struct PendingChoice {
+    fs::path path;
+    mgr::InstallPlan plan;
+};
+
+// A package no mod was recognized in: the user is shown what is in it (package_view.cpp).
+struct UnknownPackage {
+    fs::path path;
+    mgr::InstallPlan plan;
+    bool downloaded = false; // by this program, into its temporary folder
+};
+
+// Save files the user wants a character from: one of theirs, or those of a package (save_import_view.cpp).
+struct SaveImport {
+    std::vector<fs::path> files;
+    mgr::InstallPlan plan; // the unpacked package they are in, deleted once the window closes
 };
 
 struct AppState {
@@ -37,11 +57,15 @@ struct AppState {
     Ini ini;
     mgr::SessionLog log;
     std::vector<mgr::ModEntry> mods;
+    unsigned scans = 0; // counts rescan_mods(), for work on another thread that began with an older list
     std::vector<mgr::ModEntry> coop_mods; // mods as the co-op list switches them
     std::map<std::string, size_t> coop_conflict_count;
     mgr::Conflicts conflicts, coop_conflicts;
     std::map<std::string, size_t> conflict_count; // file mod name -> clashing files
+    std::set<std::string> combined, coop_combined; // file mods whose shared files the combined mod settles
     std::map<std::string, std::vector<fs::path>> disabled_files; // file mod name -> its switched-off files
+    std::map<std::string, std::string> dll_versions; // DLL mod name -> its file version, when it has one
+    std::map<std::pair<mgr::ModKind, std::string>, mgr::LoadHelp> load_help; // mods that failed in the last session: what to do
     std::map<std::string, std::vector<std::string>> part_lines;   // file mod name -> one line per skin file
     std::string selected; // mod name; kind breaks ties between "X.dll" and folder "X"
     mgr::ModKind selected_kind = mgr::ModKind::Dll;
@@ -51,6 +75,9 @@ struct AppState {
     std::string log_text;                 // last session of mod_loader_log.txt, for the log tab
     std::vector<LogLine> log_lines;       // log_text explained (build_log_lines)
     std::vector<mgr::InstallPlan> pending; // installs waiting for an overwrite answer
+    std::vector<PendingChoice> choosing;   // and for a choice between their options
+    std::vector<UnknownPackage> unknown;
+    std::vector<SaveImport> imports;
     fs::file_time_type stamps[3]; // mods\, config, log: a change triggers a rescan
 
     std::vector<mgr::ExternalMod> external; // "Harici Modlar", rescanned while that tab is open
@@ -61,6 +88,7 @@ struct AppState {
     fs::path save_root;    // %APPDATA%\EldenRing
     fs::path backups_root; // %APPDATA%\EldenModManager\save_backups
     fs::path previews_dir; // %APPDATA%\EldenModManager\previews
+    fs::path originals_dir; // %APPDATA%\EldenModManager\originals: the game's data files of other versions (originals.h)
     std::vector<save::SaveFile> saves; // "Kayıtlar", newest first
     size_t save_index = 0;
     std::vector<save::Backup> backups;  // of saves[save_index]
@@ -74,13 +102,14 @@ struct AppState {
     float toast_lift = 0;       // set by the open page each frame: height of its bottom buttons, which a toast must not cover
     bool guide_done = false;    // manager.ini: the first-run guide was finished or dismissed for good
     int backup_keep = 5;      // manager.ini: automatic save backups kept (3 to 20)
+    std::vector<std::string> eac_off_mods; // manager.ini: DLL mods turning EAC on switched off; back on when it goes off
 };
 
 extern AppState g;
 
 // app.cpp
 void choose_game_dir();
-void set_language(bool english); // saves the choice and rebuilds every text kept from the old language
+void set_language(const char* code); // "tr", "en" or "zh"; saves the choice and rebuilds every text kept from the old language
 void coop_update_forget_status();
 void self_update_forget_status();
 void updates_forget_status();
@@ -102,6 +131,7 @@ void refresh_clicked();      // app.cpp: the "Yenile" button and F5
 extern bool want_search_focus; // app.cpp: Ctrl+F; the search box of the open tab takes the focus once
 void rescan_mods();          // re-reads config, log and mods\ now
 void rescan_mods_if_changed();
+void update_conflicts();     // mod_scan.cpp: again, when the combined mod became current or out of date
 void draw_mods(float height);
 void draw_coop_mods(float height); // the same page over the co-op switches
 void draw_coop_friends(float height); // invite code, friend check, save copy
@@ -116,9 +146,17 @@ void draw_split(float height, void (*list)(float width, float height), void (*de
 bool is_selected(const mgr::ModEntry& m);
 const char* kind_label(const mgr::ModEntry& m);
 void last_pill(const mgr::ModEntry& m, bool centered = false); // how it did in the last session
+bool mods_held(bool coop); // app.cpp: EAC keeps every mod from loading, whatever its switch says
+std::string held_text();   // "0 mods active  ·  EAC on"
 std::string shown_name(const mgr::ModEntry& m); // the folder name, or a plain one for the merged mod
 void draw_mod_files(const mgr::ModEntry& m); // mod_scan.cpp: "Dosyalar (n)", opens to the full list
-void draw_preview(const mgr::ModEntry& m); // preview_view.cpp: the mod's 3D model view, when it has models
+bool draw_preview(const mgr::ModEntry& m); // preview_view.cpp: the mod's 3D model view; false: it has no models, for certain
+void draw_mod_facts(const mgr::ModEntry& m, size_t conflicts, bool combined); // facts_view.cpp: what the mod changes, one line each
+
+// page_view.cpp: the mod's picture and description from its Nexus page
+void draw_page_card(const mgr::ModEntry& m);
+void release_page_picture(); // GPU object; before the device goes away
+void page_shutdown();        // closing: stop a running fetch
 
 // mod_list.cpp
 void draw_mod_list(float width, float height, bool coop = false); // search box, favorites, folders, mods; coop: the co-op switches
@@ -137,27 +175,38 @@ void draw_mod_dialogs();                        // mod_dialogs.cpp: rename / new
 
 // model_view.cpp
 std::vector<fs::path> mod_models(const mgr::ModEntry& m);              // its part / chr models (low-detail copies left out)
+bool mod_models_known(const mgr::ModEntry& m);                          // false while mod_models still looks for them
 void draw_model_view(const mgr::ModEntry& m, float width, float height); // the mod's 3D models, when it has any
 void shutdown_model_view();                                              // closing: wait for loads, free all GPU objects
 void release_model_view();                                               // GPU objects; before the device goes away
 
-// merge_view.cpp: the "Merge regulation.bin" window and the state of the merged mod (checked once a second)
+// merge_view.cpp: the "Combine mods" window and the state of the merged mod (checked once a second)
 void open_merge_window();
 void draw_merge_window();
-std::string merge_before_launch(); // rebuilds or switches off an out of date merged mod; what to tell, if anything
+void merge_launch_begin(); // before the game starts: an out of date merged mod is made again or switched off, which can take seconds
+bool merge_launch_ready(std::string& said); // each frame after that: true once it is through; what to tell, if anything
+void merge_shutdown();     // closing: let running work end
 mgr::MergedState merge_state();
 size_t merge_source_count();
 const mgr::MergedInfo* merged_info(); // what the merged mod was made from; null when unknown
+std::string mod_made_for(const std::string& mod); // the game version a file mod's data is for, when the installed game is another; else ""
+std::string installed_data_version();             // the game's own
+
+// option_view.cpp: the window for g.choosing.front(). The options to install once answered, an empty set: cancelled.
+std::optional<std::set<size_t>> draw_option_chooser();
+void release_option_pictures(); // GPU objects; before the device goes away
+struct ID3D11ShaderResourceView* make_texture(const mgr::Image& image); // the caller releases it; null when it failed
 
 // actions.cpp
-bool mods_busy(); // an install or a mod backup restore is writing mods\: nothing else may change them or start the game
-std::vector<fs::path> pick_paths(bool folders, const wchar_t* title, bool images = false); // images: one picture
+bool mods_busy(); // an install, a mod backup restore or the combined mods for a start: mods\ is being written, nothing else may change it or start the game
+std::vector<fs::path> pick_paths(bool folders, const wchar_t* title, bool saves = false); // saves: a save file or its archive
 void install_paths(const std::vector<fs::path>& paths);
+void import_paths(const std::vector<fs::path>& paths); // only the save files in them count
+void install_nexus_file(const fs::path& file, int mod, const std::string& version); // a finished download; the file is deleted when it is no longer needed
 void draw_install_progress(); // installs run in the background; also collects their results
-void draw_add_button();
 void start_easter_egg(); // easter_egg.cpp: the pixel scene behind the brand mark
 void draw_easter_egg();
-const char* launch_label(); // "Oyunu Başlat" or "Steam bekleniyor…"
+const char* launch_label(const char* idle = nullptr); // "Oyunu Başlat" (or idle), or what the start is waiting for
 void draw_launch_button();
 void draw_loader_action();
 bool loader_action_shown();
@@ -170,20 +219,51 @@ void draw_modals();
 void loader_action_clicked(); // what the loader card's button does (install, update, or ask about a foreign dinput8.dll)
 std::string build_report();   // text for "Sorun bildir": versions, mod list and the last session, without the user's folder names
 
+// package_view.cpp
+void draw_add_button();      // "Mod ekle" and its menu, with the mods waiting in the Downloads folder
+bool draw_menu_row(const std::string& name, const std::string& under, const std::string& hint, float width); // a row of it: a name over a quiet line; true when clicked
+void draw_unknown_package(); // the window for g.unknown.front()
+void downloads_shutdown();   // closing: stop looking through the Downloads folder
+
 // guide.cpp: the first-run guide
 void draw_guide();
 void guide_show(); // Ayarlar: open it again
 
-// updates_view.cpp: mods linked to a GitHub repository, checked for newer releases
+// nexus_view.cpp: "Mod Manager Download" links, the API key and the download window
+bool nexus_link(const std::wstring& url); // from the browser, at start or from a second start of the program; false: another program took it
+void nexus_poll();                        // each frame
+void draw_nexus_dialog();
+bool draw_unfinished_downloads(float width); // in the "Add mod" menu; true when one was clicked
+void nexus_shutdown();                    // closing: stop a running download
+
+// previous_view.cpp: the version an update replaced
+bool draw_previous_button(const mgr::ModEntry& m); // "Önceki sürüm", when one is kept; true: it was drawn
+void draw_previous_dialog();
+void previous_forget(); // rescan_mods: look again
+
+// updates_view.cpp: a mod's version and page (Nexus or GitHub), checked for newer releases
+std::string mod_version(const mgr::ModEntry& m); // "v1.2", "" when nobody knows
+bool mod_has_page(const mgr::ModEntry& m);
+int mod_nexus_page(const mgr::ModEntry& m); // its number on Nexus, 0 when it is not linked to a page there
+struct InstalledMod {
+    std::string name, version; // "" when nobody knows the version
+    int nexus = 0;             // its number there, 0 when it is not linked to one
+    bool on = true;
+};
+std::vector<InstalledMod> installed_mods(); // the mods in the list
+void open_mod_page(const mgr::ModEntry& m, bool files = true); // files: its downloads when there is an update; else the page itself
+void updates_installed(mgr::ModKind kind, const std::string& name, int nexus_mod, const std::string& version);
+void updates_swap_version(const mgr::ModEntry& m, const std::string& now);
 void self_update_poll();                         // self_update_view.cpp: each frame
 void updates_poll();                           // each frame: loads the links once, takes in finished checks
 bool mod_has_update(const mgr::ModEntry& m);
 void draw_update_section(const mgr::ModEntry& m); // detail panel
+void draw_changes(const mgr::ModEntry& m, bool open); // the author's notes about the versions the user does not have yet; open: until the user folds them
 void updates_rename_mod(const mgr::ModEntry& m, const std::string& new_name); // the link goes with the mod
 void updates_remove_mod(const mgr::ModEntry& m);
 void launch_poll();      // each frame, and while minimized: waiting for Steam, a game that quits at once
 void launch_clicked();   // what the "Oyunu Başlat" button does (backup, Steam, start)
-bool launch_waiting();   // waiting for Steam to come up
+bool launch_waiting();   // the combined mods are being made ready, or Steam is coming up
 void launch_coop_clicked(); // the same, started with Seamless Co-op's launcher
 
 // coop_view.cpp
@@ -219,7 +299,21 @@ void draw_other_mods(float height);
 void rescan_saves();
 std::string auto_backup_before_launch(); // "" or why the backup failed
 void draw_saves(float height);
+std::string save_label(const save::SaveFile& s);         // "Normal game (.sl2)  ·  76561..."
+void show_character(const fs::path& file, int slot);     // opens the page with this one chosen
 void draw_characters(float height, const save::SaveFile& file); // save_editor_view.cpp
+void select_character(int slot);
+
+// randomizer_view.cpp: a mod made by a program in its own folder
+void randomizer_rescan();                       // at the end of rescan_mods: which mods have one
+void randomizer_poll();                         // each frame, and while minimized: takes a finished run over
+std::string randomizer_before_launch(bool coop); // the same at once, and its DLLs; what to tell, if anything
+bool has_randomizer(const mgr::ModEntry& m);
+void draw_randomizer(const mgr::ModEntry& m, bool coop); // its part of the details panel; coop: by the co-op switches
+
+// save_import_view.cpp: a character of another save file goes into one of the user's
+bool is_save_file(const fs::path& p); // by its ending
+void draw_save_import();              // the window for g.imports.front()
 
 // items_view.cpp
 void draw_items(float height); // "Eşya ver": item search and give, to the running game

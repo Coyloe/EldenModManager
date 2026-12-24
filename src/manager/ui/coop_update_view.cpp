@@ -1,5 +1,5 @@
 // Seamless Co-op updates on the "Co-op" tab: the check at start, the card and the install, both off the window thread.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "manager/core/coop_update.h"
 #include "settings.h"

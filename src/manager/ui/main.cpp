@@ -3,6 +3,11 @@
 #include "host.h"
 
 void coop_update_shutdown(); // coop_update_view.cpp
+void nexus_shutdown();       // nexus_view.cpp
+void page_shutdown();        // page_view.cpp
+void downloads_shutdown();   // package_view.cpp
+void merge_shutdown();       // merge_view.cpp
+bool nexus_link(const std::wstring& url);
 
 #include <ole2.h>
 #include <shellapi.h>
@@ -66,10 +71,32 @@ static void init(HWND hwnd)
     app_init(hwnd);
 }
 
+// Started by the browser with a "Mod Manager Download" link as its only argument; "" for a normal start.
+static std::wstring start_link()
+{
+    int n = 0;
+    wchar_t** args = CommandLineToArgvW(GetCommandLineW(), &n);
+    const std::wstring link = args && n == 2 && _wcsnicmp(args[1], L"nxm://", 6) == 0 && wcslen(args[1]) < 1000 ? args[1] : L"";
+    LocalFree(args);
+    return link;
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 {
+    if (const std::wstring link = start_link(); !link.empty()) {
+        if (host_send_link(L"Elden Mod Manager", link)) {
+            return 0;
+        }
+        if (!nexus_link(link)) {
+            return 0; // for another game: its program has it now
+        }
+    }
     return run_host(inst, { L"Elden Mod Manager", 1400, 900, true, init, app_frame, app_drop, [] {
         coop_update_shutdown();
+        nexus_shutdown();
+        page_shutdown();
+        downloads_shutdown();
+        merge_shutdown();
         shutdown_preview();
-    }, shutdown_preview, app_background });
+    }, shutdown_preview, nexus_link, app_background });
 }

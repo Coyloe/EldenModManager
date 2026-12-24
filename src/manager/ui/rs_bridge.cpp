@@ -1,6 +1,6 @@
 // What the Rust screens may ask of the window: a small set of drawing calls and the settings. Nothing here decides
 // anything; the screens' own logic is in ui_rs\.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "host.h"
 #include "rs_bridge.h"
@@ -23,7 +23,7 @@ void open_path(const fs::path& p) // a folder opens itself, a file opens in its 
 
 extern "C" {
 
-bool emm_english(void) { return lang::english; }
+const char* emm_tx(const char* tr, const char* en) { return tx(tr, en); }
 
 void emm_settings_get(EmmSettings* out)
 {

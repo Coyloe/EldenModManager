@@ -17,6 +17,7 @@ struct HostApp {
     void (*drop)(const std::vector<std::wstring>&) = nullptr; // WM_DROPFILES, when the app accepts files
     void (*shutdown)() = nullptr; // after the last frame, while the D3D device still exists (release textures)
     void (*device_lost)() = nullptr; // the graphics driver was reset: give back every D3D object; new ones come from host_device()
+    bool (*link)(const std::wstring&) = nullptr; // text sent by host_send_link of a second start; true: show the window
     void (*background)() = nullptr;  // about once a second while minimized, when no frames are drawn; outside NewFrame()/Render()
 };
 // Initializes OLE/COM on the thread and runs until the window closes. Icon 1 of the exe is the window icon.
@@ -26,6 +27,8 @@ struct ID3D11Device* host_device(); // for app textures; valid between init and 
 void set_text_scale(float scale);
 std::vector<std::wstring> dropped_paths(HDROP drop);
 // System tray: the window hides and an icon stays by the clock (click or "Aç" brings it back, "Çıkış" closes the app).
+// To a window of this same exe that is already open: gives it the text and brings it to the front. False when there is none.
+bool host_send_link(const wchar_t* title, const std::wstring& text);
 void host_to_tray();
 void host_from_tray();
 bool host_in_tray();

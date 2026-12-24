@@ -1,5 +1,7 @@
 #include "theme.h"
+#include "manager/lang.h"
 
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -10,6 +12,8 @@
 
 // Fonts: Segoe UI from the system for work text, the embedded display serif for titles and pane values.
 namespace ui {
+
+static constexpr float k_chinese_size = 1.02f; // of the Latin size: the line height of this face is larger
 
 static ImFont* g_title;
 static ImFont* g_small;
@@ -72,7 +76,90 @@ void need_glyphs(const std::string& utf8)
     }
 }
 
-bool fonts_outdated() { return g_outdated; }
+static bool g_with_chinese = false; // the fonts hold every letter of the Chinese texts
+bool fonts_outdated() { return g_outdated || g_with_chinese != lang::chinese; }
+
+// A Windows font file, mapped: Chinese ones are 10 to 20 MB, and only the parts looked at are read.
+struct FontFile {
+    void* data = nullptr;
+    DWORD size = 0;
+};
+static FontFile map_font(const wchar_t* name)
+{
+    FontFile out;
+    wchar_t windir[MAX_PATH];
+    GetWindowsDirectoryW(windir, MAX_PATH);
+    const HANDLE file = CreateFileW((std::wstring(windir) + L"\\Fonts\\" + name).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return out;
+    }
+    if (const HANDLE map = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr)) {
+        out.data = MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0); // stays for as long as the program runs
+        out.size = out.data ? GetFileSize(file, nullptr) : 0;
+        CloseHandle(map);
+    }
+    CloseHandle(file);
+    return out;
+}
+
+// Microsoft YaHei UI comes with every Windows 10 and 11 (the second font in its file); SimSun is the older one.
+static const FontFile& chinese_font(bool bold)
+{
+    static const FontFile normal = [] {
+        const FontFile f = map_font(L"msyh.ttc");
+        return f.data ? f : map_font(L"simsun.ttc");
+    }();
+    static const FontFile heavy = [] {
+        const FontFile f = map_font(L"msyhbd.ttc");
+        return f.data ? f : normal;
+    }();
+    return bold ? heavy : normal;
+}
+
+bool has_chinese() { return chinese_font(false).data; }
+
+static ImVector<ImWchar> g_chinese_ranges;
+
+static void pick_chinese_letters()
+{
+    std::set<ImWchar> letters;
+    const auto add = [&](const std::string& utf8) {
+        std::wstring w(utf8.size(), L'\0');
+        w.resize(MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), w.data(), (int)w.size()));
+        for (const wchar_t c : w) {
+            if (c > 0xFF && !in_ranges(k_ranges, c)) {
+                letters.insert((ImWchar)c);
+            }
+        }
+    };
+    add("简体中文语言"); // the language switch shows them in every language
+    g_with_chinese = lang::chinese;
+    if (lang::chinese) {
+        add(lang::zh_letters());
+        letters.insert(g_extra.begin(), g_extra.end()); // names in the same face as the texts
+    }
+    g_chinese_ranges.clear();
+    for (const ImWchar c : letters) {
+        g_chinese_ranges.push_back(c);
+        g_chinese_ranges.push_back(c);
+    }
+    g_chinese_ranges.push_back(0);
+}
+
+static void add_chinese(float px, bool bold = false)
+{
+    const FontFile& f = chinese_font(bold);
+    if (!f.data) {
+        return;
+    }
+    ImFontConfig cfg;
+    cfg.MergeMode = true;
+    cfg.FontNo = 1;
+    // Added as "owned" and taken back at once: ImGui would copy the 20 MB for each size, and it must not free the mapped file.
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    atlas->AddFontFromMemoryTTF(f.data, (int)f.size, px, &cfg, g_chinese_ranges.Data);
+    atlas->Sources.back().FontDataOwnedByAtlas = false;
+}
 
 // The extra letters, from the first Windows font that has them. The files are read once and kept: they are large.
 static void add_extra(float px)
@@ -120,6 +207,7 @@ static ImFont* add_serif(float px, const ImWchar* ranges, bool bold = false)
         return bold ? add_font("seguisb.ttf", px, ranges) : add_body(px, ranges);
     }
     add_body(px * 0.95f, ranges, true);
+    add_chinese(px * k_chinese_size, bold);
     add_extra(px * 0.95f);
     return f;
 }
@@ -137,6 +225,7 @@ static ImFont* add_display(float px, const ImWchar* ranges)
     cfg.FontDataOwnedByAtlas = false; // resource memory, not the heap
     ImFont* f = ImGui::GetIO().Fonts->AddFontFromMemoryTTF(bytes, (int)SizeofResource(nullptr, res), px, &cfg, ranges);
     add_body(px * 0.9f, ranges, true);
+    add_chinese(px * k_chinese_size);
     return f;
 }
 
@@ -150,6 +239,7 @@ void load_fonts(float scale)
         g_extra_ranges.push_back(c);
     }
     g_extra_ranges.push_back(0);
+    pick_chinese_letters();
     if (!add_serif(19.0f * scale, ranges)) {
         ImGui::GetIO().Fonts->AddFontDefault();
     }
@@ -183,6 +273,12 @@ ImFont* brand_font()
 ImFont* small_font()
 {
     return g_small ? g_small : ImGui::GetFont();
+}
+
+float small_drop()
+{
+    const ImFont *const big = ImGui::GetFont(), *const sf = small_font();
+    return std::round(big->Ascent * ImGui::GetFontSize() / big->FontSize) - std::round(sf->Ascent);
 }
 
 } // namespace ui

@@ -1,7 +1,7 @@
 // "Çökmeyi bul": finds the mod that crashes the game by halving. Half of the suspects are switched off, the user plays,
 // answers whether it crashed, and the suspects shrink to the half that holds the culprit. The state is kept in
 // %APPDATA%\EldenModManager\crash_hunt.txt, so closing the manager mid-hunt never leaves mods switched off for good.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "manager/core/merged_mod.h"
 #include "theme.h"

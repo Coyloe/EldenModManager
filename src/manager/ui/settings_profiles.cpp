@@ -1,5 +1,5 @@
 // "Ayarlar" > "Profiller": save the switched-on mods under a name, bring them back, and move them between computers.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "manager/core/coop.h"
 #include "manager/core/profiles.h"
@@ -138,7 +138,7 @@ std::string name_list(const std::vector<std::string>& names)
 void draw_apply_text(const mgr::Profile& p)
 {
     if (mgr::coop_installed(*g.game_dir)) {
-        const char* const targets[] = { tx("Modlarım", "My mods"), "Co-op" };
+        const char* const targets[] = { tx("Modlarım", "My mods"), tx("Co-op") };
         int target = g_to_coop ? 1 : 0;
         if (ui::segmented("profile_target", &target, targets, 2)) {
             g_to_coop = target == 1;
@@ -173,7 +173,7 @@ std::string carry_out(size_t i)
         }
         const std::string error = mgr::apply_profile(*g.game_dir, next[i], g_to_coop);
         rescan_mods();
-        g.message = error.empty() ? "\"" + next[i].name + tx("\" profili uygulandı.", "\" profile applied.") : error;
+        g.message = error.empty() ? quote_open() + next[i].name + tx("\" profili uygulandı.", "\" profile applied.") : error;
         return {};
     }
     case Confirm::Update:
@@ -211,8 +211,8 @@ void draw_dialog()
             return;
         }
         const size_t i = it - g_profiles->begin();
-        const std::string verb = !lang::english ? "" : d.what == Confirm::Apply ? "Apply " : d.what == Confirm::Update ? "Update " : "Delete ";
-        const std::string quoted = verb + "\"" + d.profile + "\"";
+        const std::string verb = d.what == Confirm::Apply ? tx("", "Apply ") : d.what == Confirm::Update ? tx("", "Update ") : tx("", "Delete ");
+        const std::string quoted = verb + quote_open() + d.profile;
         bool ok = false;
         if (d.what == Confirm::Rename) {
             ui::title(std::string(tx("Profili yeniden adlandır", "Rename profile")), ImGui::GetCursorPosX() + w);
@@ -222,9 +222,9 @@ void draw_dialog()
             ImGui::SetNextItemWidth(w);
             ok = ImGui::InputTextWithHint("##name", tx("Profil adı", "Profile name"), d.text, sizeof(d.text), ImGuiInputTextFlags_EnterReturnsTrue);
         } else {
-            ui::title(quoted + (d.what == Confirm::Apply ? tx(" profili uygulansın mı?", "?")
-                                   : d.what == Confirm::Update ? tx(" profili güncellensin mi?", "?")
-                                                               : tx(" profili silinsin mi?", "?")),
+            ui::title(quoted + (d.what == Confirm::Apply ? tx("\" profili uygulansın mı?", "\"?")
+                                   : d.what == Confirm::Update ? tx("\" profili güncellensin mi?", "\"?")
+                                                               : tx("\" profili silinsin mi?", "\"?")),
                 ImGui::GetCursorPosX() + w);
         }
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);

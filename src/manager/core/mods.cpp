@@ -1,7 +1,8 @@
-#include "lang.h"
+#include "manager/lang.h"
 #include "contract.h"
 #include "manager/core/manager_core.h"
 
+#include <algorithm>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -119,6 +120,20 @@ std::vector<PlaySession> read_session_history(const fs::path& game_dir)
     return parse_session_history(text.str());
 }
 
+std::vector<std::string> loaded_mods(const SessionLog& log, const Ini& ini)
+{
+    std::vector<std::string> out;
+    for (const auto& [name, _] : log.loaded) {
+        out.push_back(name);
+    }
+    for (const auto& [name, _] : log.files) {
+        if (part_owners(ini, name).empty()) { // else a DLL mod's own folder, which the loader reports like a mod
+            out.push_back(name);
+        }
+    }
+    return out;
+}
+
 static size_t count_files(const fs::path& dir)
 {
     size_t n = 0;
@@ -147,6 +162,13 @@ std::vector<ModEntry> scan_mods(const fs::path& game_dir, const Ini& ini, const 
         dll_stems.insert(normalize_rel(d.path.stem().native()));
     }
 
+    // What a DLL mod in the list looks for in mods\ by its name is no mod.
+    const auto is_part = [&](const fs::path& folder) {
+        const auto owners = part_owners(ini, u8(folder.filename().native()));
+        return normalize_rel(folder.parent_path().native()) == normalize_rel(mods_dir.native())
+            && std::any_of(owners.begin(), owners.end(), [&](const std::string& o) { return dll_stems.count(normalize_rel(wide(o))) != 0; });
+    };
+
     // Candidates in loader priority order. With a [files] list, folders missing from it come last, inactive.
     struct Candidate {
         std::string name;
@@ -160,7 +182,7 @@ std::vector<ModEntry> scan_mods(const fs::path& game_dir, const Ini& ini, const 
         for (const auto& [name, value] : ini.at("files")) {
             fs::path p = wide(value);
             p = p.is_absolute() ? p : game_dir / p;
-            if (!is_mod_folder(game_dir, p)) {
+            if (!is_mod_folder(game_dir, p) || is_part(p)) {
                 continue;
             }
             candidates.push_back({ name, p, true });
@@ -170,7 +192,7 @@ std::vector<ModEntry> scan_mods(const fs::path& game_dir, const Ini& ini, const 
     std::vector<fs::path> folders;
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(mods_dir, ec)) {
-        if (e.is_directory() && !is_install_leftover(e.path()) && !dll_stems.count(normalize_rel(e.path().filename().native()))) {
+        if (e.is_directory() && !is_install_leftover(e.path()) && !dll_stems.count(normalize_rel(e.path().filename().native())) && !is_part(e.path())) {
             folders.push_back(e.path());
         }
     }

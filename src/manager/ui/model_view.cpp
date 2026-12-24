@@ -1,6 +1,6 @@
 // 3D view of a mod's armour, weapon and character models (detail panel).
 // Drawn offscreen with the manager's own D3D11 device during the ImGui frame, then shown as an image.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "model_gpu.h"
 #include "theme.h"
@@ -171,6 +171,8 @@ std::vector<fs::path> mod_models(const mgr::ModEntry& m)
     g_view.files = files;
     return files;
 }
+
+bool mod_models_known(const mgr::ModEntry& m) { return g_view.mod == m.name; }
 
 void draw_model_view(const mgr::ModEntry& m, float w, float h)
 {

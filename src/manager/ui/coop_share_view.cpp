@@ -1,5 +1,5 @@
 // Co-op tab, "Friends": the invite code, checking a friend's code, and copying the save between normal and co-op.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "manager/core/coop_share.h"
 #include "manager/core/save_core.h"
@@ -71,7 +71,7 @@ std::string difference_text(const mgr::CoopDifference& d)
         return tx("Oyun sürümü farklı: sende ", "Different game version: you have ") + known(g.game_version) + tx(", arkadaşında ", ", your friend has ") + known(g_friend->game);
     }
     case D::Coop: return tx("Seamless Co-op sürümü farklı. İkiniz de güncelleyin.", "Different Seamless Co-op version. Both of you should update.");
-    case D::Regulation: return tx("regulation.bin farklı: eşya ve düşman değerleri uyuşmaz.", "Different regulation.bin: item and enemy values will not match.");
+    case D::Regulation: return tx("Eşya ve düşman değerleriniz farklı (regulation.bin dosyası). Genelde ikinizde de aynı modlar açık olunca düzelir.", "Your item and enemy values differ (the file regulation.bin). This usually goes away once you both have the same mods on.");
     case D::OnlyMine: return tx("Yalnız sende açık: ", "Only you have this on: ") + d.mod;
     case D::OnlyTheirs: return tx("Yalnız arkadaşında açık: ", "Only your friend has this on: ") + d.mod;
     case D::ModDiffers: return tx("Dosyaları farklı: ", "Different files: ") + d.mod;

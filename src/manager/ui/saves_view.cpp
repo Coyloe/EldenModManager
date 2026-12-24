@@ -1,6 +1,6 @@
 // "Kayıtlar": save backups (core: save_manager.cpp, spec/SPEC-delta-v3.md §2).
 // Left: save file picker, "Şimdi yedekle", auto-backup switch, backup list. Right: details, Geri yükle / Sil (both confirmed).
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "theme.h"
 #include "unroll.h"
@@ -9,6 +9,7 @@
 #include "manager/core/coop.h"
 
 #include <imgui.h>
+#include <imgui_internal.h> // ScrollToItem
 
 // Motion helpers: mod_view.cpp (fade/slide, time-based ease-out cubic) and mod_scan.cpp (animated section).
 bool anim_on();
@@ -59,13 +60,19 @@ const save::Backup* selected_backup()
 
 std::string g_coop_ext; // Seamless Co-op's save_file_extension, read with the save list
 
-std::string file_label(const save::SaveFile& s)
+int g_page = 0; // 0 Yedekler, 1 Karakterler
+
+} // namespace
+
+std::string save_label(const save::SaveFile& s)
 {
     const auto mods = g.ini.find("savefile"); // which mod keeps its own save, from the loader's config
     const std::string kind = save::save_kind(u8(s.path.extension().native()), g_coop_ext,
         mods == g.ini.end() ? IniSection {} : mods->second);
     return kind + "  ·  " + u8(s.steam_id); // the kind first: it stays readable when the box is narrow
 }
+
+namespace {
 
 void draw_restore_modal(const save::Backup& b, const save::SaveFile& s)
 {
@@ -211,9 +218,9 @@ void draw_toolbar(const save::SaveFile& s)
     const float rest = ImGui::GetFontSize() * 10.5f + button_w + st.ItemSpacing.x * 2;
     if (g.saves.size() > 1) {
         ImGui::SetNextItemWidth(std::max(ImGui::GetFontSize() * 7, std::min(ImGui::GetFontSize() * 22, ImGui::GetContentRegionAvail().x - rest)));
-        if (ui::begin_combo("##save_file", file_label(s).c_str())) {
+        if (ui::begin_combo("##save_file", save_label(s).c_str())) {
             for (size_t i = 0; i < g.saves.size(); ++i) {
-                if (ImGui::Selectable(file_label(g.saves[i]).c_str(), i == g.save_index)) {
+                if (ImGui::Selectable(save_label(g.saves[i]).c_str(), i == g.save_index)) {
                     g.save_index = i;
                     g.backup_selected.clear();
                     rescan_saves();
@@ -223,7 +230,7 @@ void draw_toolbar(const save::SaveFile& s)
         }
     } else {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(file_label(s).c_str());
+        ImGui::TextUnformatted(save_label(s).c_str());
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x - button_w - st.ItemSpacing.x, ImGui::GetFontSize() * 4, ImGui::GetFontSize() * 10.5f));
@@ -302,6 +309,14 @@ void draw_list(float width, float height)
     g_list_frame = ImGui::GetFrameCount();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float slide = 6.0f * (ImGui::GetFontSize() / 17.0f);
+    int chosen = -1;
+    for (size_t i = 0; i < g.backups.size(); ++i) {
+        chosen = g.backups[i].dir == g.backup_selected ? (int)i : chosen;
+    }
+    const int key_row = ui::list_key(chosen, (int)g.backups.size());
+    if (key_row >= 0) {
+        g.backup_selected = g.backups[key_row].dir;
+    }
     for (size_t i = 0; i < g.backups.size(); ++i) {
         const auto& b = g.backups[i];
         const float re = i < 12 ? anim_ease(g_list_t0, 0.025f * (float)i, 0.18f) : 1.0f;
@@ -322,6 +337,9 @@ void draw_list(float width, float height)
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0)); // the hit box stays inside the row
         const bool picked = ImGui::Selectable("##row", false, ImGuiSelectableFlags_SpanAllColumns, ImVec2(0, row_h));
         ImGui::PopStyleVar();
+        if ((int)i == key_row) {
+            ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
+        }
         ui::row_hover(b.dir == g.backup_selected);
         if (picked) {
             g.backup_selected = b.dir;
@@ -389,14 +407,29 @@ std::string auto_backup_before_launch()
     return err.empty() ? "" : tx("Otomatik yedek alınamadı (", "Automatic backup failed (") + err + tx("); oyun yine de başlatıldı.", "); the game was started anyway.");
 }
 
+void show_character(const fs::path& file, int slot)
+{
+    rescan_saves(); // the list is newest first: the file just written may have moved
+    for (size_t i = 0; i < g.saves.size(); ++i) {
+        if (g.saves[i].path == file && i != g.save_index) {
+            g.save_index = i;
+            g.backup_selected.clear();
+            rescan_saves();
+            break;
+        }
+    }
+    g.tab = TabSaves;
+    g_page = 1;
+    select_character(slot);
+}
+
 void draw_saves(float height)
 {
-    static int page = 0; // 0 Yedekler, 1 Karakterler
     const float y = ImGui::GetCursorPosY();
     const char* pages[] = { tx("Yedekler", "Backups"), tx("Karakterler", "Characters") };
-    ui::segmented("saves_page", &page, pages, 2);
+    ui::segmented("saves_page", &g_page, pages, 2);
     height -= ImGui::GetCursorPosY() - y;
-    if (page == 1 && current_save()) {
+    if (g_page == 1 && current_save()) {
         draw_characters(height, *current_save());
         return;
     }

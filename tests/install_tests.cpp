@@ -115,6 +115,22 @@ static void test_install_never_deletes_what_is_already_there()
     CHECK(fs::exists(game / L"mods\\Keep\\parts\\a.partsbnd.dcx") && fs::exists(game / L"mods\\Tool.dll"));
 }
 
+static void test_install_refuses_this_app()
+{
+    const fs::path game = game_in(L"inst_self"), dl = game.parent_path() / L"dl";
+    touch(dl / L"EldenModManager.exe");
+    touch(dl / L"EldenModManager (1).exe");
+    touch(dl / L"EldenModManager-Setup.exe");
+    touch(dl / L"pack\\EldenModManager.exe"); // the downloaded folder: app and loader together
+    touch(dl / L"pack\\dinput8.dll");
+    touch(dl / L"ersc_launcher.exe");
+    for (const wchar_t* n : { L"EldenModManager.exe", L"EldenModManager (1).exe", L"EldenModManager-Setup.exe", L"pack" }) {
+        const InstallPlan p = plan_install(game, dl / n);
+        CHECK(p.error.find("Elden Mod Manager") != std::string::npos && p.copies.empty() && !run_install(game, p));
+    }
+    CHECK(plan_install(game, dl / L"ersc_launcher.exe").error.empty()); // other programs still go in
+}
+
 static void test_install_lists_programs_and_scripts()
 {
     const fs::path game = game_in(L"inst_programs");
@@ -133,6 +149,7 @@ static void test_install_lists_programs_and_scripts()
 
 void run_install_tests()
 {
+    test_install_refuses_this_app();
     test_install_lists_programs_and_scripts();
     test_install_never_deletes_what_is_already_there();
     test_install_me3_pack_keeps_its_own_save();

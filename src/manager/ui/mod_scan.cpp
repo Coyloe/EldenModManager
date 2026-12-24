@@ -1,7 +1,8 @@
 // Mod scanning (mods\, config, last session log) and the per-mod file list of the detail panel.
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "manager/core/merged_mod.h"
+#include "manager/core/randomizer.h"
 #include "theme.h"
 #include "unroll.h"
 
@@ -34,15 +35,21 @@ const std::vector<std::string>& mod_files(const mgr::ModEntry& m)
     }
     std::vector<std::string> out;
     const fs::path mods = m.path.parent_path();
-    fs::path dir = m.path;
+    std::vector<fs::path> dirs { m.path };
     if (m.kind == mgr::ModKind::Dll) {
         out.push_back(u8(m.path.filename().native()));
-        dir = mods / m.path.stem(); // a DLL's own folder
+        dirs = mgr::mod_parts(*g.game_dir, g.ini, m);
+        dirs.push_back(mods / m.path.stem()); // a DLL's own folder
     }
-    std::error_code ec;
-    for (fs::recursive_directory_iterator f(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && f != end; f.increment(ec)) {
-        if (f->is_regular_file(ec)) {
-            out.push_back(u8(f->path().lexically_relative(mods).native()));
+    for (const auto& dir : dirs) {
+        std::error_code ec;
+        if (fs::is_regular_file(dir, ec)) {
+            out.push_back(u8(dir.filename().native()));
+        }
+        for (fs::recursive_directory_iterator f(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && f != end; f.increment(ec)) {
+            if (f->is_regular_file(ec)) {
+                out.push_back(u8(f->path().lexically_relative(mods).native()));
+            }
         }
     }
     std::sort(out.begin() + (m.kind == mgr::ModKind::Dll), out.end());
@@ -146,6 +153,23 @@ std::string shown_name(const mgr::ModEntry& m)
     return ours ? std::string(tx("Birleştirilmiş modlar", "Combined mods")) : m.name;
 }
 
+void update_conflicts()
+{
+    const auto fill = [](const std::vector<mgr::ModEntry>& mods, mgr::Conflicts& conflicts, std::map<std::string, size_t>& counts, std::set<std::string>& combined) {
+        conflicts = mgr::find_conflicts(mods);
+        combined = mgr::take_combined(*g.game_dir, mods, conflicts);
+        combined.merge(mgr::take_randomized(mods, conflicts));
+        counts.clear();
+        for (const auto& [rel, holders] : conflicts) {
+            for (const auto& name : holders) {
+                ++counts[name];
+            }
+        }
+    };
+    fill(g.mods, g.conflicts, g.conflict_count, g.combined);
+    fill(g.coop_mods, g.coop_conflicts, g.coop_conflict_count, g.coop_combined);
+}
+
 void rescan_mods()
 {
     if (!g.game_dir) {
@@ -157,32 +181,37 @@ void rescan_mods()
     g.ini = read_ini(config_path());
     g.log = mgr::read_session_log(*g.game_dir);
     g.mods = mgr::scan_mods(*g.game_dir, g.ini, g.log);
+    ++g.scans;
     for (const auto& m : g.mods) {
         ui::need_glyphs(m.name);
     }
-    g.conflicts = mgr::find_conflicts(g.mods);
-    g.conflict_count.clear();
-    for (const auto& [rel, holders] : g.conflicts) {
-        for (const auto& name : holders) {
-            ++g.conflict_count[name];
-        }
-    }
     g.coop_mods = mgr::scan_mods(*g.game_dir, coop_ini(g.ini), g.log);
-    g.coop_conflict_count.clear();
-    g.coop_conflicts = mgr::find_conflicts(g.coop_mods);
-    for (const auto& [rel, holders] : g.coop_conflicts) {
-        for (const auto& name : holders) {
-            ++g.coop_conflict_count[name];
-        }
-    }
+    update_conflicts();
     g.disabled_files.clear();
     g_file_lists.clear();
     g.part_lines.clear();
+    g.dll_versions.clear();
+    g.load_help.clear();
+    previous_forget();
+    for (const auto* list : { &g.mods, &g.coop_mods }) {
+        for (const auto& m : *list) {
+            if (m.last == mgr::LastSession::Failed && !g.load_help.count({ m.kind, m.name })) {
+                g.load_help[{ m.kind, m.name }] = mgr::load_help(m, *g.game_dir);
+            }
+        }
+    }
     for (const auto& m : g.mods) {
         if (auto off = mgr::disabled_files(m); !off.empty()) {
             g.disabled_files[m.name] = std::move(off);
         }
         if (m.kind != mgr::ModKind::Files) {
+            if (const auto v = mgr::read_file_version(m.path); v && v->version) {
+                std::string text = mgr::version_string(v->version); // 1.2.0.0 -> 1.2
+                for (int cut = 0; cut < 2 && text.ends_with(".0"); ++cut) {
+                    text.resize(text.size() - 2);
+                }
+                g.dll_versions[m.name] = text;
+            }
             continue;
         }
         if (!mgr::part_slots(m).empty()) { // skin mods: one line per replaced part for the detail panel
@@ -207,6 +236,7 @@ void rescan_mods()
     g.log_text = text.substr(last == std::string::npos ? 0 : last);
     std::erase(g.log_text, '\r');
     build_log_lines();
+    randomizer_rescan();
 }
 
 void rescan_mods_if_changed()

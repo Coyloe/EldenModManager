@@ -1,5 +1,5 @@
 // Settings files of installed mods, edited inside the manager.
-#include "lang.h"
+#include "manager/lang.h"
 #include "manager/core/manager_core.h"
 
 #include <algorithm>
@@ -49,9 +49,23 @@ std::vector<fs::path> mod_config_files(const ModEntry& mod)
         folder.replace_extension(); // the DLL's own folder
     }
     const size_t first = out.size();
-    for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end && out.size() < 12; it.increment(ec)) {
-        if (it->is_regular_file(ec) && is_config(it->path())) {
-            out.push_back(it->path());
+    std::vector<fs::path> folders { folder };
+    if (mod.kind == ModKind::Dll) {
+        const fs::path game = mod.path.parent_path().parent_path();
+        for (const auto& part : mod_parts(game, read_ini(game / L"mod_loader_config.ini"), mod)) {
+            if (fs::is_directory(part, ec)) {
+                folders.push_back(part);
+            } else if (is_config(part)) {
+                out.push_back(part);
+            }
+        }
+    }
+    for (const auto& dir : folders) {
+        std::error_code e2;
+        for (fs::recursive_directory_iterator it(dir, e2), end; !e2 && it != end && out.size() < 12; it.increment(e2)) {
+            if (it->is_regular_file(ec) && is_config(it->path())) {
+                out.push_back(it->path());
+            }
         }
     }
     std::sort(out.begin() + first, out.end());

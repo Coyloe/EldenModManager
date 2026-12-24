@@ -1,7 +1,8 @@
 // "Ayarlar": game folder and text size here, the other sections in settings_*.cpp. Each is a card; changes are saved at once (manager.ini).
-#include "lang.h"
+#include "manager/lang.h"
 #include "app_state.h"
 #include "host.h"
+#include "manager/core/updates.h"
 #include "rs_bridge.h"
 #include "settings.h"
 #include "theme.h"
@@ -29,11 +30,12 @@ void draw_settings(float height)
 {
     ImGui::BeginChild("settings", ImVec2(0, height), ImGuiChildFlags_None, ImGuiWindowFlags_AlwaysVerticalScrollbar); // scrolls when the window is short
 
-    begin_setting("set_language", "Dil / Language", tx("Programın dili; hemen uygulanır.", "The language of the program; applies at once."));
-    static const char* const languages[] = { "Türkçe", "English" };
-    int language = lang::english ? 1 : 0;
-    if (ui::segmented("language", &language, languages, 2)) {
-        set_language(language == 1);
+    begin_setting("set_language", ui::has_chinese() ? "Dil / Language / 语言" : "Dil / Language", tx("Programın dili; hemen uygulanır.", "The language of the program; applies at once."));
+    static const char* const languages[] = { "Türkçe", "English", "简体中文" };
+    static const char* const codes[] = { "tr", "en", "zh" };
+    int language = lang::chinese ? 2 : lang::english ? 1 : 0;
+    if (ui::segmented("language", &language, languages, ui::has_chinese() ? 3 : 2)) {
+        set_language(codes[language]);
     }
     ui::end_card();
 
@@ -58,14 +60,18 @@ void draw_settings(float height)
     settings_heading(tx("Davranış", "Behavior"));
     emm_draw_settings_behavior();
     draw_settings_self_update();
+    draw_settings_nexus();
     settings_heading(tx("Yedekler ve klasörler", "Backups and folders"));
     emm_draw_settings_backups();
     emm_draw_settings_mod_backup();
     draw_settings_restore();
-    settings_heading("Loader");
+    settings_heading(tx("Loader"));
     draw_settings_loader();
     settings_heading(tx("Profiller", "Profiles"));
     draw_settings_profiles();
+    ImGui::Spacing();
+    ui::text2((std::string("Elden Mod Manager ") + mgr::k_manager_version + (g.bundled_version ? tx("  ·  loader ") + mgr::version_string(g.bundled_version) : "")).c_str());
+    ImGui::Spacing();
 
     ImGui::EndChild();
 }

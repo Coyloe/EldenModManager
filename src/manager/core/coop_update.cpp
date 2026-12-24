@@ -1,4 +1,4 @@
-#include "lang.h"
+#include "manager/lang.h"
 #include "coop_update.h"
 #include "updates.h"
 #include "manager/core/manager_core.h"

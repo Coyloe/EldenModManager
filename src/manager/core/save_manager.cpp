@@ -1,5 +1,5 @@
 // Save backups and restore (spec/SPEC-delta-v3.md §2). A save is only ever replaced through write_save_safely.
-#include "lang.h"
+#include "manager/lang.h"
 #include "manager/core/manager_core.h"
 #include "manager/core/save_core.h"
 
@@ -41,9 +41,13 @@ std::string clean_label(const std::string& label)
         }
         out += c;
     }
-    while (out.size() > 40) {
-        out.pop_back(); // shortcut: may cut a UTF-8 character in half at the 40-byte mark; labels are short in practice
+    if (size_t n = 40; out.size() > n) {
+        while (n && ((unsigned char)out[n] & 0xC0) == 0x80) { // whole letters only
+            --n;
+        }
+        out.resize(n);
     }
+    out.resize(out.find_last_not_of(". ") + 1); // Windows drops these from a folder's name, which is then not found
     return out;
 }
 
